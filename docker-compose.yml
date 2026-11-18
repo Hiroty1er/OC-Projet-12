@@ -1,0 +1,385 @@
+# =============================================================================
+# Sport Data Solution – POC Avantages sportifs
+# 1 container par brique technique (cf. docs/architecture_flux.drawio)
+# Toutes les interfaces ne sont exposées que sur 127.0.0.1.
+#
+# Exploitation 100 % docker compose (aucun Makefile) :
+#   docker compose up -d --build            construit (tests compris) et démarre tout
+#   docker compose run --rm <outil> [args]  services outils (profil « tools ») :
+#       live, quality-check, test-e2e, sample, capture
+# Le code est copié dans les images : après une modification,
+#   docker compose build <service> && docker compose up -d <service>
+# =============================================================================
+name: sportdata
+
+x-app-env: &app-env
+  PG_HOST: postgres
+  PG_PORT: "5432"
+  APP_WRITER_PASSWORD: ${APP_WRITER_PASSWORD}
+  KAFKA_BOOTSTRAP: redpanda:9092
+  S3_ENDPOINT: http://minio:9000
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+  DISTANCE_PROVIDER: ${DISTANCE_PROVIDER:-osrm}
+  GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+  SIMULATION_REFERENCE_DATE: ${SIMULATION_REFERENCE_DATE:-}
+  SIMULATION_SEED: ${SIMULATION_SEED:-42}
+  RAW_DATA_DIR: /data/raw
+
+x-app-build: &app-build
+  build:
+    context: .
+    dockerfile: docker/app/Dockerfile
+  image: sportdata/app:1.0
+
+x-postgres-build: &postgres-build
+  build:
+    context: .
+    dockerfile: docker/postgres/Dockerfile
+  image: sportdata/postgres:1.0
+
+services:
+  # ---------------------------------------------------------------- PostgreSQL
+  postgres:
+    <<: *postgres-build
+    command: ["postgres", "-c", "password_encryption=scram-sha-256"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      APP_WRITER_PASSWORD: ${APP_WRITER_PASSWORD}
+      SPARK_ETL_PASSWORD: ${SPARK_ETL_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
+      GRAFANA_READER_PASSWORD: ${GRAFANA_READER_PASSWORD}
+      METABASE_APP_PASSWORD: ${METABASE_APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d sport_source"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Administration de PostgreSQL (interface web) : http://localhost:8082
+  # Serveur « postgres » prérempli ; se connecter avec POSTGRES_USER / POSTGRES_PASSWORD
+  # (ou un rôle applicatif, ex. bi_reader pour une lecture seule de la couche gold).
+  adminer:
+    image: adminer:5.3.0
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+      ADMINER_DESIGN: dracula
+    ports: ["127.0.0.1:8082:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ Redpanda
+  redpanda:
+    image: redpandadata/redpanda:v25.2.9
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr=redpanda:33145
+      - --advertise-rpc-addr=redpanda:33145
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --default-log-level=warn
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    ports: ["127.0.0.1:19092:19092"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redpanda-console:
+    image: redpandadata/console:latest
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      redpanda: {condition: service_healthy}
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------- MinIO
+  minio:
+    image: pgsty/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio:/data
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # ---------------------------------------------------------- Python (pipeline)
+  # Conteneur unique d'initialisation ET de synchronisation (src/sportdata/init_pipeline.py) :
+  # 1. au démarrage, TOUTE l'initialisation, chaque étape suivie de son test :
+  #      migrations SQL -> test_migrations
+  #      rh_loader -> test_rh -> test_referentiels -> strava_topic -> test_strava_topic
+  #      -> generator_history -> test_activites -> metabase_provision -> test_metabase
+  #    Arrêt au premier échec (visible et alerté dans Grafana) ; le conteneur devient
+  #    « healthy » après un succès : Spark et le notifier ne démarrent qu'à ce moment.
+  # 2. puis il reste actif et synchronise chaque nuit à SYNC_TIME (04:00) les fichiers
+  #    Excel RH / Sport (rh_loader -> test_rh -> test_referentiels), en ajout seul et sans
+  #    doublon. Un échec nocturne n'arrête rien : la base garde son dernier état valide.
+  # Relances manuelles (sans arrêter le démon) :
+  #   docker compose run --rm init --sync     synchronisation RH / Sport immédiate
+  #   docker compose run --rm init --once     initialisation complète
+  # Logs : docker compose logs init
+  init:
+    <<: *app-build
+    container_name: sportdata-init
+    entrypoint: ["python", "-m", "sportdata.init_pipeline"]
+    command: []
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # pour écrire l'export Metabase dans le dépôt
+    environment:
+      <<: *app-env
+      # migrations : seule étape exécutée avec le compte administrateur PostgreSQL
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      BI_READER_PASSWORD: ${BI_READER_PASSWORD}
+      METABASE_URL: http://metabase:3000
+      METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL}
+      METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD}
+      # attente maximale de Metabase par metabase_provision (supérieure à son healthcheck : 10 min)
+      METABASE_WAIT_SECONDS: ${METABASE_WAIT_SECONDS:-900}
+      # heure de la synchronisation quotidienne des fichiers RH / Sport (Europe/Paris)
+      SYNC_TIME: ${SYNC_TIME:-04:00}
+      # mode API Strava : la simulation n'est pas générée si un client Strava est configuré
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:-}
+    volumes:
+      - ./data/raw:/data/raw:ro                      # fichiers RH sources (données, pas du code)
+      - ./docs/export:/app/metabase_export           # sortie : définition exportée du tableau de bord
+    # Metabase est démarré avec l'init mais pas attendu ici : l'étape metabase_provision
+    # patiente elle-même (METABASE_WAIT_SECONDS), ce qui laisse les étapes précédentes avancer.
+    depends_on:
+      metabase: {condition: service_started}
+      postgres: {condition: service_healthy}
+      minio: {condition: service_healthy}
+      redpanda: {condition: service_healthy}
+    # « healthy » = initialisation réussie (fichier écrit à la fin du cycle d'initialisation)
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/sportdata-init.ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20m
+      start_interval: 5s
+    restart: unless-stopped
+
+  slack-notifier:
+    <<: *app-build
+    command: ["python", "-m", "sportdata.slack.notifier"]
+    environment: *app-env
+    depends_on:
+      init: {condition: service_healthy}
+    restart: unless-stopped
+
+  # Mode API Strava réelle (mise en production) : renseigner STRAVA_CLIENT_ID / STRAVA_CLIENT_SECRET
+  # dans le .env suffit. Vides => inactif (simulation). Sinon, interroge l'API Strava toutes les
+  # STRAVA_POLL_SECONDS pour les salariés ayant donné leur consentement (voir strava-enroll) et
+  # publie les activités dans Redpanda (strava.activites), au même format que la simulation.
+  strava-collector:
+    <<: *app-build
+    command: ["python", "-m", "sportdata.strava.api"]
+    environment:
+      <<: *app-env
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:-}
+      STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET:-}
+      STRAVA_POLL_SECONDS: ${STRAVA_POLL_SECONDS:-900}
+    depends_on:
+      init: {condition: service_healthy}
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------- Spark
+  # Streaming Redpanda (strava.activites) -> bronze/silver + cycle gold « étape -> test »
+  # relancé automatiquement dès qu'un paramètre, une activité ou le référentiel RH change
+  # (spark_jobs/pipeline.py)
+  spark:
+    build:
+      context: .
+      dockerfile: docker/spark/Dockerfile
+    image: sportdata/spark:1.0
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      SPARK_ETL_PASSWORD: ${SPARK_ETL_PASSWORD}
+      KAFKA_BOOTSTRAP: redpanda:9092
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      SIMULATION_REFERENCE_DATE: ${SIMULATION_REFERENCE_DATE:-}
+      LAKEHOUSE_BUCKET: lakehouse
+      REFERENTIEL_BUCKET: referentiels
+      PIPELINE_POLL_SECONDS: ${PIPELINE_POLL_SECONDS:-30}
+      GOLD_INTERVAL_SECONDS: ${GOLD_INTERVAL_SECONDS:-3600}
+      RUN_LOG_RETENTION_DAYS: ${RUN_LOG_RETENTION_DAYS:-30}
+      # le test Soda de la couche gold (test_gold_publie) se connecte avec le rôle spark_etl
+      QUALITY_DB_USER: spark_etl
+      QUALITY_DB_PASSWORD_VAR: SPARK_ETL_PASSWORD
+    ports: ["127.0.0.1:4040:4040", "127.0.0.1:4041:4041"]
+    depends_on:
+      init: {condition: service_healthy}
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------- Grafana
+  grafana:
+    build:
+      context: .
+      dockerfile: docker/grafana/Dockerfile
+    image: sportdata/grafana:1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GRAFANA_READER_PASSWORD: ${GRAFANA_READER_PASSWORD}
+    volumes:
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ Metabase
+  metabase:
+    image: metabase/metabase:v0.65.3.3
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: metabase_app
+      MB_DB_PASS: ${METABASE_APP_PASSWORD}
+      MB_ANON_TRACKING_ENABLED: "false"
+      MB_CHECK_FOR_UPDATES: "false"
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:3000/api/health | grep -q ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  # =========================================================== services outils
+  # Lancés à la demande (profil « tools »), sur la plateforme démarrée.
+
+  # Injection d'activités « live » -> Redpanda (strava.activites) -> Slack, streaming et recalcul gold
+  #   docker compose run --rm live                 (3 activités)
+  #   docker compose run --rm live --count 5 --interval 2
+  live:
+    <<: *app-build
+    profiles: ["tools"]
+    entrypoint: ["python", "-m", "sportdata.generator.live"]
+    command: ["--count", "3"]
+    environment: *app-env
+    restart: "no"
+
+  # Consentement Strava d'un salarié (mode API réelle) :
+  #   docker compose run --rm strava-enroll <id_salarie>               URL à ouvrir par le salarié
+  #   docker compose run --rm strava-enroll <id_salarie> --code <code> enregistre le consentement
+  #   docker compose run --rm strava-enroll <id_salarie> --revoke      retrait du consentement (RGPD)
+  strava-enroll:
+    <<: *app-build
+    profiles: ["tools"]
+    entrypoint: ["python", "-m", "sportdata.strava.api", "enroll"]
+    command: []
+    environment:
+      <<: *app-env
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:-}
+      STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET:-}
+      STRAVA_REDIRECT_URI: ${STRAVA_REDIRECT_URI:-http://localhost/strava/callback}
+    restart: "no"
+
+  # Contrôles qualité Soda à la demande sur PostgreSQL (également exécutés dans le pipeline ;
+  # les activités Strava de la couche silver sont contrôlées par Spark à chaque cycle gold)
+  #   docker compose run --rm quality-check            (rh, gold)
+  #   docker compose run --rm quality-check gold
+  quality-check:
+    <<: *app-build
+    profiles: ["tools"]
+    entrypoint: ["python", "-m", "sportdata.quality.runner"]
+    command: []
+    environment: *app-env
+    restart: "no"
+
+  # Test de bout en bout sur la plateforme démarrée
+  #   docker compose run --rm test-e2e
+  test-e2e:
+    <<: *app-build
+    profiles: ["tools"]
+    entrypoint: ["pytest", "-q", "-m", "integration", "tests/integration"]
+    command: []
+    environment:
+      <<: *app-env
+      GRAFANA_URL: http://grafana:3000
+      GRAFANA_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - ./data/raw:/data/raw:ro          # synchronisation RH rejouée (aucun doublon attendu)
+    restart: "no"
+
+  # Extraits de données à chaque étape du pipeline -> ../data_sample
+  #   docker compose run --rm sample
+  sample:
+    build:
+      context: .
+      dockerfile: docker/sample/Dockerfile
+    image: sportdata/sample:1.0
+    profiles: ["tools"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      <<: *app-env
+      METABASE_URL: http://metabase:3000
+      METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL}
+      METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD}
+    volumes:
+      - ./data/raw:/data/raw:ro
+      - ../data_sample:/out
+    restart: "no"
+
+  # Captures PNG/PDF des tableaux de bord (Metabase, Grafana, Redpanda Console) -> docs/captures
+  #   docker compose run --rm capture
+  capture:
+    build:
+      context: .
+      dockerfile: docker/capture/Dockerfile
+    image: sportdata/capture:1.0
+    profiles: ["tools"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      HOME: /tmp
+      METABASE_URL: http://metabase:3000
+      GRAFANA_URL: http://grafana:3000
+      CONSOLE_URL: http://redpanda-console:8080
+      METABASE_ADMIN_EMAIL: ${METABASE_ADMIN_EMAIL}
+      METABASE_ADMIN_PASSWORD: ${METABASE_ADMIN_PASSWORD}
+      GRAFANA_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - ./docs/captures:/out
+    restart: "no"
+
+volumes:
+  pgdata:
+  redpanda:
+  minio:
+  grafana:

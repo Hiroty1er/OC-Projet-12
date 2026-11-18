@@ -1,0 +1,76 @@
+# Contrôles qualité des données RH – base sport_source, schéma rh
+checks for salarie:
+  - row_count > 0:
+      name: Référentiel salariés chargé
+  - duplicate_count(id_salarie) = 0:
+      name: Unicité des salariés
+  - missing_count(adresse_domicile) = 0:
+      name: Adresse renseignée
+  - failed rows:
+      name: Salaire brut positif
+      fail condition: salaire_brut <= 0
+  - failed rows:
+      name: Embauche après 16 ans
+      fail condition: date_embauche < date_naissance + interval '16 years'
+  - failed rows:
+      name: Date d'embauche non future
+      fail condition: date_embauche > current_date
+  - failed rows:
+      name: Chaque salarié a au moins une version dans l'historique RH
+      fail query: |
+        SELECT s.id_salarie FROM rh.salarie s
+        WHERE NOT EXISTS (SELECT 1 FROM rh.salarie_historique h WHERE h.id_salarie = s.id_salarie)
+  - salaries_absents_fichier:
+      name: Salariés absents du dernier fichier RH (conservés en base, à vérifier par les RH)
+      salaries_absents_fichier query: |
+        SELECT count(*) FROM rh.salarie WHERE NOT present_dans_fichier
+      warn: when > 0
+
+# Synchronisation nocturne : historique en ajout seul, une version par changement de contenu
+checks for salarie_historique:
+  - row_count > 0:
+      name: Historique RH alimenté
+  - versions_identiques_consecutives = 0:
+      name: Aucune version identique consécutive (pas de doublon à la synchronisation)
+      versions_identiques_consecutives query: |
+        SELECT count(*) FROM (
+          SELECT empreinte, lag(empreinte) OVER (PARTITION BY id_salarie ORDER BY id_version) AS precedente
+          FROM rh.salarie_historique) t
+        WHERE empreinte = precedente
+
+checks for validation_trajet:
+  - row_count > 0:
+      name: Contrôle des trajets exécuté
+  - failed rows:
+      name: Distances domicile-travail positives
+      fail condition: distance_km < 0
+  - controles_identiques_consecutifs:
+      name: Contrôles de trajet identiques consécutifs (antérieurs à la synchronisation sans doublon)
+      controles_identiques_consecutifs query: |
+        SELECT count(*) FROM (
+          SELECT statut, distance_km, seuil_km, adresse_source, provider,
+                 lag(statut) OVER w AS p_statut, lag(distance_km) OVER w AS p_distance,
+                 lag(seuil_km) OVER w AS p_seuil, lag(adresse_source) OVER w AS p_adresse,
+                 lag(provider) OVER w AS p_provider
+          FROM rh.validation_trajet
+          WINDOW w AS (PARTITION BY id_salarie ORDER BY date_calcul, id_validation)) t
+        WHERE statut = p_statut AND distance_km IS NOT DISTINCT FROM p_distance
+          AND seuil_km IS NOT DISTINCT FROM p_seuil AND adresse_source IS NOT DISTINCT FROM p_adresse
+          AND provider = p_provider
+      warn: when > 0
+  - anomalies_declaration:
+      name: Déclarations de trajet incohérentes (à vérifier par les RH)
+      anomalies_declaration query: |
+        SELECT count(*) FROM (
+          SELECT DISTINCT ON (id_salarie) statut FROM rh.validation_trajet
+          ORDER BY id_salarie, date_calcul DESC) t
+        WHERE statut IN ('anomalie', 'erreur')
+      warn: when > 0
+  - geocodage_douteux:
+      name: Adresses géocodées avec un score faible (< 0,6) à faire vérifier
+      geocodage_douteux query: |
+        SELECT count(*) FROM (
+          SELECT DISTINCT ON (id_salarie) score_geocodage FROM rh.validation_trajet
+          WHERE score_geocodage IS NOT NULL ORDER BY id_salarie, date_calcul DESC) t
+        WHERE score_geocodage < 0.6
+      warn: when > 0

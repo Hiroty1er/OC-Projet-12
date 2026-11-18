@@ -1,0 +1,297 @@
+{
+  "metabase_version": "v0.65.3.3",
+  "database": {
+    "name": "DWH Sport Data (gold)",
+    "engine": "postgres",
+    "dbname": "dwh",
+    "schema": "gold",
+    "user": "bi_reader"
+  },
+  "collection": "POC Avantages sportifs",
+  "dashboard": "Avantages sportifs – impact financier et pratique sportive",
+  "cards": [
+    {
+      "key": "cout_total",
+      "title": "Coût annuel total des avantages",
+      "display": "scalar",
+      "sql": "SELECT round(cout_total) AS cout_total FROM gold.kpi_global",
+      "visualization_settings": {
+        "scalar.suffix": " €"
+      },
+      "position": {
+        "col": 0,
+        "row": 0,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "cout_prime",
+      "title": "Coût de la prime sportive (5 % au prorata des mois conformes)",
+      "display": "scalar",
+      "sql": "SELECT round(cout_prime) AS cout_prime FROM gold.kpi_global",
+      "visualization_settings": {
+        "scalar.suffix": " €"
+      },
+      "position": {
+        "col": 6,
+        "row": 0,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "cout_be",
+      "title": "Coût des journées bien-être",
+      "display": "scalar",
+      "sql": "SELECT round(cout_bien_etre) AS cout_bien_etre FROM gold.kpi_global",
+      "visualization_settings": {
+        "scalar.suffix": " €"
+      },
+      "position": {
+        "col": 12,
+        "row": 0,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "part_masse",
+      "title": "Part de la masse salariale",
+      "display": "scalar",
+      "sql": "SELECT round((100 * cout_total / masse_salariale)::numeric, 2) AS pourcentage FROM gold.kpi_global",
+      "visualization_settings": {
+        "scalar.suffix": " %"
+      },
+      "position": {
+        "col": 18,
+        "row": 0,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "nb_prime",
+      "title": "Salariés éligibles à la prime",
+      "display": "scalar",
+      "sql": "SELECT nb_eligibles_prime || ' / ' || nb_salaries AS eligibles FROM gold.kpi_global",
+      "visualization_settings": {},
+      "position": {
+        "col": 0,
+        "row": 3,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "nb_be",
+      "title": "Salariés éligibles aux jours bien-être",
+      "display": "scalar",
+      "sql": "SELECT nb_eligibles_bien_etre || ' / ' || nb_salaries AS eligibles FROM gold.kpi_global",
+      "visualization_settings": {},
+      "position": {
+        "col": 6,
+        "row": 3,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "jours_be",
+      "title": "Journées bien-être accordées",
+      "display": "scalar",
+      "sql": "SELECT jours_bien_etre FROM gold.kpi_global",
+      "visualization_settings": {
+        "scalar.suffix": " j"
+      },
+      "position": {
+        "col": 12,
+        "row": 3,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "anomalies",
+      "title": "Déclarations de trajet incohérentes",
+      "display": "scalar",
+      "sql": "SELECT nb_anomalies_trajet FROM gold.kpi_global",
+      "visualization_settings": {},
+      "position": {
+        "col": 18,
+        "row": 3,
+        "w": 6,
+        "h": 3
+      }
+    },
+    {
+      "key": "mensuel",
+      "title": "Activités sportives par mois (12 derniers mois)",
+      "display": "bar",
+      "sql": "SELECT mois, sum(nb_activites) AS activites, sum(nb_salaries) AS salaries_actifs\nFROM gold.activite_mensuelle GROUP BY mois ORDER BY mois",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "mois"
+        ],
+        "graph.metrics": [
+          "activites"
+        ]
+      },
+      "position": {
+        "col": 0,
+        "row": 6,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "key": "par_sport",
+      "title": "Pratique par sport",
+      "display": "row",
+      "sql": "SELECT sport, sum(nb_activites) AS activites, round(sum(distance_km)) AS km\nFROM gold.activite_mensuelle GROUP BY sport ORDER BY activites DESC",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "sport"
+        ],
+        "graph.metrics": [
+          "activites"
+        ]
+      },
+      "position": {
+        "col": 12,
+        "row": 6,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "key": "cout_bu",
+      "title": "Coût des avantages par BU",
+      "display": "bar",
+      "sql": "SELECT business_unit, round(sum(montant_prime)) AS prime, round(sum(cout_bien_etre)) AS bien_etre\nFROM gold.avantage_salarie GROUP BY business_unit ORDER BY 1",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "business_unit"
+        ],
+        "graph.metrics": [
+          "prime",
+          "bien_etre"
+        ],
+        "stackable.stack_type": "stacked"
+      },
+      "position": {
+        "col": 0,
+        "row": 12,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "key": "repartition",
+      "title": "Activités par salarié sur 12 mois",
+      "display": "bar",
+      "sql": "SELECT CASE WHEN nb_activites_12m = 0 THEN '0' WHEN nb_activites_12m < 15 THEN '1-14'\n            WHEN nb_activites_12m < 30 THEN '15-29' WHEN nb_activites_12m < 60 THEN '30-59'\n            ELSE '60+' END AS tranche, count(*) AS salaries\nFROM gold.avantage_salarie GROUP BY 1 ORDER BY min(nb_activites_12m)",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "tranche"
+        ],
+        "graph.metrics": [
+          "salaries"
+        ]
+      },
+      "position": {
+        "col": 12,
+        "row": 12,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "key": "moyens",
+      "title": "Moyens de déplacement déclarés",
+      "display": "pie",
+      "sql": "SELECT moyen_deplacement, count(*) AS salaries FROM gold.avantage_salarie GROUP BY 1 ORDER BY 2 DESC",
+      "visualization_settings": {
+        "pie.dimension": "moyen_deplacement",
+        "pie.metric": "salaries"
+      },
+      "position": {
+        "col": 0,
+        "row": 18,
+        "w": 8,
+        "h": 6
+      }
+    },
+    {
+      "key": "historique",
+      "title": "Historique des indicateurs (recalculs / changements de paramètres)",
+      "display": "line",
+      "sql": "SELECT computed_at, round(cout_total) AS cout_total, round(cout_prime) AS cout_prime,\n       round(cout_bien_etre) AS cout_bien_etre, params_version\nFROM gold.kpi_historique ORDER BY computed_at",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "computed_at"
+        ],
+        "graph.metrics": [
+          "cout_total",
+          "cout_prime",
+          "cout_bien_etre"
+        ]
+      },
+      "position": {
+        "col": 8,
+        "row": 18,
+        "w": 16,
+        "h": 6
+      }
+    },
+    {
+      "key": "trajets",
+      "title": "Contrôle des déclarations de trajet (moyens sportifs)",
+      "display": "table",
+      "sql": "SELECT prenom, nom, moyen_deplacement, round(distance_km::numeric, 1) AS distance_km, seuil_km,\n       statut_trajet, nb_mois_trajet_conformes AS mois_conformes,\n       round((100 * taux_jours_trajet_moyen)::numeric) AS pct_jours_trajet, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie WHERE seuil_km IS NOT NULL ORDER BY distance_km DESC",
+      "visualization_settings": {},
+      "position": {
+        "col": 0,
+        "row": 24,
+        "w": 24,
+        "h": 7
+      }
+    },
+    {
+      "key": "trajets_mensuels",
+      "title": "Trajets sportifs : salariés conformes par mois (≥ 50 % des jours ouvrés)",
+      "display": "bar",
+      "sql": "SELECT mois, sum(CASE WHEN conforme THEN 1 ELSE 0 END) AS conformes,\n       sum(CASE WHEN conforme THEN 0 ELSE 1 END) AS non_conformes\nFROM gold.trajet_mensuel GROUP BY mois ORDER BY mois",
+      "visualization_settings": {
+        "graph.dimensions": [
+          "mois"
+        ],
+        "graph.metrics": [
+          "conformes",
+          "non_conformes"
+        ],
+        "stackable.stack_type": "stacked"
+      },
+      "position": {
+        "col": 0,
+        "row": 31,
+        "w": 24,
+        "h": 6
+      }
+    },
+    {
+      "key": "detail",
+      "title": "Détail des avantages par salarié",
+      "display": "table",
+      "sql": "SELECT prenom, nom, business_unit, sport_declare, nb_activites_12m AS activites_hors_trajets,\n       eligible_bien_etre,\n       jours_bien_etre, round(cout_bien_etre) AS cout_bien_etre, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie ORDER BY activites_hors_trajets DESC",
+      "visualization_settings": {},
+      "position": {
+        "col": 0,
+        "row": 37,
+        "w": 24,
+        "h": 8
+      }
+    }
+  ],
+  "url": "http://localhost:3001/dashboard/47"
+}

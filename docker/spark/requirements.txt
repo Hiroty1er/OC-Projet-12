@@ -1,0 +1,4 @@
+importlib_metadata>=6
+psycopg[binary]==3.2.12
+soda-core-postgres==3.5.6
+pytest==8.3.5

@@ -1,0 +1,14 @@
+[project]
+name = "sportdata"
+version = "1.0.0"
+description = "POC Avantages sportifs – Sport Data Solution"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests/unit"]
+markers = [
+    "integration: nécessite la plateforme docker démarrée",
+    "network: appelle des API externes (BAN, OSRM)",
+]
+addopts = "-ra -p no:cacheprovider"

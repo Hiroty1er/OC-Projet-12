@@ -1,0 +1,15 @@
+# Secrets
+.env
+# Données RH sensibles : jamais versionnées (à copier dans data/raw, cf. README)
+data/raw/*
+!data/raw/.gitkeep
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+# Divers
+spark-warehouse/
+metastore_db/
+*.log
+docs/captures/

@@ -1,0 +1,7 @@
+# Contexte de build des images : ni secrets, ni données RH, ni documentation
+.env
+data/
+docs/
+**/__pycache__
+**/.pytest_cache
+**/node_modules

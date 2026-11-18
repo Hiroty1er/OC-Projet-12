@@ -1,0 +1,52 @@
+# Contrôles qualité des activités Strava – couche silver (Delta Lake), exécutés par Spark
+# (étape test_silver du cycle gold, Soda Core sur DataFrame Spark). Vues disponibles :
+#   activite = silver/strava_activite ; salarie / sport = référentiels publiés sur MinIO
+checks for activite:
+  - row_count > 1000:
+      name: Volumétrie minimale de l'historique (plusieurs milliers de lignes)
+  - missing_count(id_salarie) = 0:
+      name: ID salarié renseigné
+  - missing_count(date_debut) = 0:
+      name: Date de début renseignée
+  - duplicate_count(id_activite) = 0:
+      name: Unicité des activités
+  - failed rows:
+      name: Distances positives
+      fail condition: distance_m < 0
+  - failed rows:
+      name: Date de fin postérieure à la date de début
+      fail condition: date_fin <= date_debut
+  - failed rows:
+      name: Aucune activité dans le futur
+      fail condition: date_debut > current_timestamp()
+  - failed rows:
+      name: Durée plausible (moins de 12 h)
+      fail condition: unix_timestamp(date_fin) - unix_timestamp(date_debut) > 12 * 3600
+  - failed rows:
+      name: Vitesse plausible (moins de 60 km/h)
+      fail condition: distance_m IS NOT NULL AND distance_m / 1000.0 / ((unix_timestamp(date_fin) - unix_timestamp(date_debut)) / 3600.0) > 60
+  - failed rows:
+      name: Type d'activité connu et distance cohérente avec le type de sport
+      fail query: |
+        SELECT a.* FROM activite a LEFT JOIN sport s ON s.libelle = a.type
+        WHERE s.libelle IS NULL
+           OR (s.avec_distance AND a.distance_m IS NULL)
+           OR (NOT s.avec_distance AND a.distance_m IS NOT NULL)
+  - failed rows:
+      name: Salarié existant dans le référentiel RH
+      fail query: |
+        SELECT a.* FROM activite a LEFT JOIN salarie s ON s.id_salarie = a.id_salarie
+        WHERE s.id_salarie IS NULL
+  - failed rows:
+      name: Trajet domicile-travail avec une distance
+      fail condition: trajet_domicile_travail AND distance_m IS NULL
+  - trajets_multiples:
+      name: Au plus deux trajets domicile-travail par salarié et par jour (à vérifier si dépassé)
+      trajets_multiples query: |
+        SELECT count(*) FROM (
+          SELECT id_salarie, to_date(date_debut) AS jour FROM activite
+          WHERE trajet_domicile_travail GROUP BY id_salarie, to_date(date_debut) HAVING count(*) > 2) t
+      warn: when > 0
+  - freshness(ingested_at):
+      name: Fraîcheur des données (nouvelles activités)
+      warn: when > 1d

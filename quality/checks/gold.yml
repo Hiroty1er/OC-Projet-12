@@ -1,0 +1,19 @@
+# Contrôles qualité de la couche gold – base dwh, schéma gold
+checks for kpi_global:
+  - row_count = 1:
+      name: Une seule ligne d'indicateurs globaux
+  - failed rows:
+      name: Coûts positifs
+      fail condition: cout_prime < 0 OR cout_bien_etre < 0 OR cout_total < 0
+
+checks for avantage_salarie:
+  - row_count > 0:
+      name: Avantages calculés
+  - duplicate_count(id_salarie) = 0:
+      name: Un calcul par salarié
+  - failed rows:
+      name: Prime cohérente (positive et inférieure à 50 % du salaire)
+      fail condition: montant_prime < 0 OR montant_prime > salaire_brut * 0.5
+  - failed rows:
+      name: Jours bien-être cohérents
+      fail condition: jours_bien_etre < 0 OR (NOT eligible_bien_etre AND jours_bien_etre > 0)
