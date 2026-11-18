@@ -1,0 +1,8 @@
+# Fraîcheur des activités Strava (couche silver) – chargé avec sport.yml UNIQUEMENT en mode
+# API Strava réelle (STRAVA_CLIENT_ID renseigné, cf. sportdata.quality.runner.sodacl_files).
+# En simulation, l'historique Strava est figé (aucune activité quotidienne) : ce contrôle
+# serait en avertissement permanent et masquerait un véritable arrêt de l'ingestion.
+checks for activite:
+  - freshness(ingested_at):
+      name: Fraîcheur des données (nouvelles activités)
+      warn: when > 1d

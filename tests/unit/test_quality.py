@@ -115,3 +115,22 @@ def test_quality_step_fails_when_soda_cannot_run():
                                           scanner=_scanner({"checks": []}, "connexion refusée", error=True),
                                           saver=lambda rows: None)])
     assert result.failed_step == "test_activites" and "connexion refusée" in result.error
+
+
+# ------------------------------------------- fraîcheur : seulement avec une source Strava réelle
+def test_freshness_check_is_kept_apart_from_the_sport_rules():
+    """En simulation, l'historique Strava est figé (choix fonctionnel) : la fraîcheur ne peut
+    jamais être conforme. Le contrôle est isolé pour n'être chargé qu'en mode API Strava."""
+    assert "freshness(" not in (CHECKS_DIR / "sport.yml").read_text(encoding="utf-8")
+    doc = yaml.safe_load((CHECKS_DIR / "sport_fraicheur.yml").read_text(encoding="utf-8"))
+    (check,) = doc["checks for activite"]
+    assert check["freshness(ingested_at)"]["warn"] == "when > 1d"
+
+
+def test_sodacl_files_skip_freshness_in_simulation():
+    from sportdata.quality.runner import sodacl_files
+    assert sodacl_files("sport", {"STRAVA_CLIENT_ID": " "}) == [CHECKS_DIR / "sport.yml"]
+    assert sodacl_files("sport", {}) == [CHECKS_DIR / "sport.yml"]
+    assert sodacl_files("sport", {"STRAVA_CLIENT_ID": "42"}) == [CHECKS_DIR / "sport.yml",
+                                                                   CHECKS_DIR / "sport_fraicheur.yml"]
+    assert sodacl_files("rh", {"STRAVA_CLIENT_ID": "42"}) == [CHECKS_DIR / "rh.yml"]

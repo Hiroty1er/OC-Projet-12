@@ -1,6 +1,8 @@
 """Le code Python partagé (monitoring, orchestration, Soda) fonctionne dans l'image Spark (Python 3.8)."""
 import importlib
 
+import pytest
+
 
 def test_shared_modules_import():
     for module in ("sportdata.monitoring.runs", "sportdata.pipeline", "sportdata.quality.runner",
@@ -18,8 +20,11 @@ def test_soda_and_psycopg_are_installed():
     from soda.scan import Scan  # noqa: F401
 
 
-def test_soda_spark_df_on_silver(spark):
-    """Les règles quality/checks/sport.yml s'exécutent sur la couche silver (dialecte Spark SQL)."""
+@pytest.mark.parametrize("strava_client_id, nb_checks", [("", 13), ("42", 14)])
+def test_soda_spark_df_on_silver(spark, monkeypatch, strava_client_id, nb_checks):
+    """Les règles quality/checks/sport.yml s'exécutent sur la couche silver (dialecte Spark SQL) ;
+    la fraîcheur (sport_fraicheur.yml) n'est contrôlée qu'avec une source Strava réelle."""
+    monkeypatch.setenv("STRAVA_CLIENT_ID", strava_client_id)
     from datetime import datetime
     from sportdata.quality.runner import results_to_rows, spark_df_scanner
     silver = spark.createDataFrame(
@@ -40,4 +45,5 @@ def test_soda_spark_df_on_silver(spark):
     assert rows["Salarié existant dans le référentiel RH"] == "fail"                     # salarié 9
     assert rows["Type d'activité connu et distance cohérente avec le type de sport"] == "fail"  # Curling
     assert rows["Au plus deux trajets domicile-travail par salarié et par jour (à vérifier si dépassé)"] == "pass"
-    assert len(rows) == 14
+    assert len(rows) == nb_checks
+    assert ("Fraîcheur des données (nouvelles activités)" in rows) == bool(strava_client_id)

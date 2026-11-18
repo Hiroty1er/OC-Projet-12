@@ -208,3 +208,25 @@ def test_strava_api_mode_only_needs_env_variables(services):
     assert "STRAVA_REDIRECT_URI" in enroll["environment"]
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     assert "strava-enroll" in example and "consentement" in example
+
+
+# ------------------------------------------------- correctifs issus de l'analyse des logs
+def test_spark_knows_whether_strava_source_is_simulated(services):
+    assert services["spark"]["environment"]["STRAVA_CLIENT_ID"] == "${STRAVA_CLIENT_ID:-}"
+
+
+def test_metabase_sessions_are_signed_and_ai_features_disabled(services):
+    env = services["metabase"]["environment"]
+    assert env["MB_SESSION_SECRET_KEY"] == "${MB_SESSION_SECRET_KEY:-}"
+    assert env["MB_AI_FEATURES_ENABLED"] == "false"     # aucun fournisseur LLM : tâches Metabot en erreur
+    assert env["MB_METABOT_ENABLED"] == "false"
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "MB_SESSION_SECRET_KEY=" in example and "openssl rand" in example
+
+
+def test_third_party_images_are_pinned(services):
+    for name, svc in services.items():
+        image = svc.get("image", "")
+        if image and "build" not in svc:
+            assert not image.endswith(":latest") and (":" in image or "@sha256:" in image), \
+                f"{name} : image non figée ({image})"

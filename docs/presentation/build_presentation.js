@@ -117,7 +117,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
     ["≈ 208 k€", "coût annuel total", "2,6 % de la masse salariale", C.accent2],
     ["62 / 161", "salariés éligibles à la prime", "≈ 122 k€ (au prorata des mois de trajets)", C.accent1],
     ["73 / 161", "salariés éligibles bien-être", "365 jours · ≈ 85 k€", C.accent4],
-    ["348 + 35", "tests automatisés + contrôles qualité", "TDD · un test après chaque étape", C.accent3],
+    ["362 + 35", "tests automatisés + contrôles qualité", "TDD · un test après chaque étape", C.accent3],
   ];
   stats.forEach(([big, lab, sub, col], i) => {
     const x = 0.6 + i * 3.08;
@@ -325,9 +325,9 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
 
   // 12 – Qualité
   s = contentSlide("Solution", "Qualité : tests écrits d'abord, contrôles à chaque étape");
-  s.addChart(pres.charts.BAR, [{ name: "Tests", labels: ["Unitaires", "Spark", "Intégration"], values: [311, 28, 9] }],
+  s.addChart(pres.charts.BAR, [{ name: "Tests", labels: ["Unitaires", "Spark", "Intégration"], values: [324, 29, 9] }],
     { x: 0.6, y: 1.45, w: 5.6, h: 3.6, barDir: "bar", chartColors: [HEX.accent4], showTitle: true,
-      title: "348 tests automatisés (TDD), tous verts", titleFontSize: 15, titleColor: HEX.dk1, showValue: true,
+      title: "362 tests automatisés (TDD), tous verts", titleFontSize: 15, titleColor: HEX.dk1, showValue: true,
       dataLabelPosition: "outEnd", showLegend: false, valAxisHidden: true, valGridLine: { style: "none" },
       catGridLine: { style: "none" }, catAxisOrientation: "maxMin", ...chartText });
   text(s, "Tests écrits avant le code et rejoués à chaque build d'image : une régression bloque le déploiement.",

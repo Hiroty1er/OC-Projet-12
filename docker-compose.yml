@@ -102,7 +102,8 @@ services:
     restart: unless-stopped
 
   redpanda-console:
-    image: redpandadata/console:latest
+    # image figée (digest de la version validée le 2026-11-18) : « latest » change sans prévenir
+    image: redpandadata/console@sha256:d72608f64c65a5631adca6c99b44d157cefb9edb0473ed58451f91affcfcfa1b
     environment:
       KAFKA_BROKERS: redpanda:9092
     ports: ["127.0.0.1:8080:8080"]
@@ -112,7 +113,8 @@ services:
 
   # --------------------------------------------------------------------- MinIO
   minio:
-    image: pgsty/minio:latest
+    # RELEASE.2026-08-04T00-00-00Z, figée par digest (« latest » change sans prévenir)
+    image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     command: server /data --console-address :9001
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -233,6 +235,8 @@ services:
       # le test Soda de la couche gold (test_gold_publie) se connecte avec le rôle spark_etl
       QUALITY_DB_USER: spark_etl
       QUALITY_DB_PASSWORD_VAR: SPARK_ETL_PASSWORD
+      # vide = simulation (historique Strava figé) : le contrôle de fraîcheur n'est pas chargé
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:-}
     ports: ["127.0.0.1:4040:4040", "127.0.0.1:4041:4041"]
     depends_on:
       init: {condition: service_healthy}
@@ -269,6 +273,11 @@ services:
       MB_DB_PASS: ${METABASE_APP_PASSWORD}
       MB_ANON_TRACKING_ENABLED: "false"
       MB_CHECK_FOR_UPDATES: "false"
+      # signature des sessions (sinon : sessions falsifiables par qui lit la base applicative)
+      MB_SESSION_SECRET_KEY: ${MB_SESSION_SECRET_KEY:-}
+      # aucun fournisseur LLM configuré : sans cela, les tâches Metabot échouent à chaque démarrage
+      MB_AI_FEATURES_ENABLED: "false"
+      MB_METABOT_ENABLED: "false"
     ports: ["127.0.0.1:3001:3000"]
     depends_on:
       postgres: {condition: service_healthy}

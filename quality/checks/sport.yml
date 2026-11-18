@@ -47,6 +47,3 @@ checks for activite:
           SELECT id_salarie, to_date(date_debut) AS jour FROM activite
           WHERE trajet_domicile_travail GROUP BY id_salarie, to_date(date_debut) HAVING count(*) > 2) t
       warn: when > 0
-  - freshness(ingested_at):
-      name: Fraîcheur des données (nouvelles activités)
-      warn: when > 1d

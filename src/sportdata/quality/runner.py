@@ -35,6 +35,19 @@ POSTGRES_DATASETS = ("gold", "rh")
 
 ScanResult = Tuple[dict, str, bool]          # (résultats Soda, logs texte, erreurs d'exécution ?)
 
+# règles chargées seulement avec une source Strava réelle (STRAVA_CLIENT_ID renseigné) :
+# en simulation, l'historique est figé et la fraîcheur serait en avertissement permanent
+REAL_SOURCE_ONLY = {"sport": ("sport_fraicheur.yml",)}
+
+
+def sodacl_files(dataset: str, environ: Optional[Dict[str, str]] = None) -> List[Path]:
+    """Fichiers SodaCL d'un jeu : <jeu>.yml, plus les règles « source réelle » hors simulation."""
+    environ = os.environ if environ is None else environ
+    files = [CHECKS_DIR / f"{dataset}.yml"]
+    if environ.get("STRAVA_CLIENT_ID", "").strip():
+        files += [CHECKS_DIR / name for name in REAL_SOURCE_ONLY.get(dataset, ())]
+    return files
+
 
 def results_to_rows(scan_results: dict, data_source: str) -> List[dict]:
     rows = []
@@ -83,7 +96,8 @@ def soda_scan(dataset: str) -> ScanResult:
     scan = Scan()
     scan.set_data_source_name(name)
     scan.add_configuration_yaml_str(_config(name, db, schema))
-    scan.add_sodacl_yaml_file(str(CHECKS_DIR / f"{dataset}.yml"))
+    for f in sodacl_files(dataset):
+        scan.add_sodacl_yaml_file(str(f))
     try:
         scan.execute()
     finally:
@@ -104,7 +118,8 @@ def spark_df_scanner(spark, views: Dict[str, Any]) -> Callable[[str], ScanResult
         scan = Scan()
         scan.set_data_source_name(name)
         scan.add_spark_session(spark, data_source_name=name)
-        scan.add_sodacl_yaml_file(str(CHECKS_DIR / f"{dataset}.yml"))
+        for f in sodacl_files(dataset):
+            scan.add_sodacl_yaml_file(str(f))
         scan.execute()
         return scan.get_scan_results(), scan.get_logs_text(), scan.has_error_logs()
     return scan_fn
