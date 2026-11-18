@@ -334,7 +334,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
     { x: 0.6, y: 5.25, w: 5.6, h: 1.0, fontSize: 14, color: MUTED, valign: "top" });
   card(s, 6.7, 1.5, 6.0, 4.8, C.background2, "soda");
   text(s, [{ text: "35 contrôles Soda", options: { bold: true, color: HEX.dk2 } },
-    { text: "  ·  33 OK · 2 avertissements", options: { color: MUTED } }], { x: 6.95, y: 1.7, w: 5.6, h: 0.5, fontSize: 18 });
+    { text: "  ·  34 OK · 1 avertissement", options: { color: MUTED } }], { x: 6.95, y: 1.7, w: 5.6, h: 0.5, fontSize: 18 });
   bullets(s, ["Activités (silver, Spark) : distance ≥ 0, fin > début, vitesse < 60 km/h, durée < 12 h, trajet avec distance",
     "Type connu, distance vide ⇔ sport sans distance ; salarié existant ; unicité",
     "RH : salaire > 0, historique sans doublon, salariés absents du fichier, géocodage douteux",
