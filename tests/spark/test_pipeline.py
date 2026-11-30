@@ -16,6 +16,12 @@ def test_signature_changes_with_params_silver_or_rh():
         assert other != base
 
 
+def test_rh_version_follows_validated_referentials_only():
+    # la gold n'est recalculée qu'avec des référentiels RH contrôlés (test_referentiels réussi)
+    from spark_jobs.pipeline import RH_VERSION_SQL
+    assert "job_name = 'test_referentiels'" in RH_VERSION_SQL and "status = 'success'" in RH_VERSION_SQL
+
+
 def test_should_run_on_first_cycle_change_or_interval():
     sig = Signature("p1", 10, 3)
     assert should_run(None, sig, None, T0, interval_s=3600)                          # démarrage
@@ -61,15 +67,16 @@ def _ops(calls, fail_on=None):
                 raise ValidationFailed(f"{name} non conforme")
         return fn
     return GoldOps(test_silver=op("test_silver"), compute=op("spark_gold_avantages"),
-                   test_compute=op("test_gold_calcul"), publish=op("gold_publication"),
+                   test_compute=op("test_gold_calcul"), stage=op("gold_staging"),
+                   test_staged=op("test_gold_staging"), publish=op("gold_publication"),
                    test_published=op("test_gold_publie"))
 
 
 def test_gold_cycle_order():
     calls, rec = [], MemoryRecorder()
     assert run_cycle(rec, build_gold_steps(_ops(calls))).ok
-    assert calls == ["test_silver", "spark_gold_avantages", "test_gold_calcul", "gold_publication",
-                     "test_gold_publie"]
+    assert calls == ["test_silver", "spark_gold_avantages", "test_gold_calcul", "gold_staging",
+                     "test_gold_staging", "gold_publication", "test_gold_publie"]
 
 
 def test_no_publication_when_gold_test_fails():
@@ -82,3 +89,10 @@ def test_no_computation_when_silver_test_fails():
     calls = []
     result = run_cycle(MemoryRecorder(), build_gold_steps(_ops(calls, fail_on="test_silver")))
     assert calls == ["test_silver"] and not result.ok
+
+
+def test_no_publication_when_staged_gold_fails_soda():
+    # la couche gold est contrôlée par Soda dans le schéma gold_staging, AVANT d'être visible des RH
+    calls = []
+    result = run_cycle(MemoryRecorder(), build_gold_steps(_ops(calls, fail_on="test_gold_staging")))
+    assert "gold_publication" not in calls and result.failed_step == "test_gold_staging"

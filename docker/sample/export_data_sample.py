@@ -60,6 +60,8 @@ def filter_strava_messages(messages, ids, per_kind: int = 4) -> list:
     groups = {}
     for m in messages:
         v = m["value"]
+        if v.get("op") == "d" or not v.get("date_debut"):      # annulation : ni type ni date
+            continue
         if v.get("id_salarie") in ids:
             groups.setdefault((v["id_salarie"], bool(v.get("trajet_domicile_travail"))), []).append(m)
     kept = [m for g in groups.values() for m in sorted(g, key=lambda m: m["value"]["date_debut"])[-per_kind:]]
@@ -71,7 +73,8 @@ def strava_volumetry(messages) -> list:
     counts = {}
     for m in messages:
         v = m["value"]
-        key = (v.get("source"), v.get("type"), bool(v.get("trajet_domicile_travail")))
+        kind = "(suppression)" if v.get("op") == "d" else v.get("type") or "(inconnu)"
+        key = (v.get("source") or "(inconnue)", kind, bool(v.get("trajet_domicile_travail")))
         counts[key] = counts.get(key, 0) + 1
     return sorted((*k, n) for k, n in counts.items())
 
@@ -96,6 +99,9 @@ def raw_excel(out: Path) -> None:
     for src, dst in (("donnees_rh.xlsx", "donnees_rh"), ("donnees_sportives.xlsx", "donnees_sportives")):
         df = pd.read_excel(raw / src)
         export_df(df[df["ID salarié"].isin(PANEL_IDS)], out, f"01_raw_excel/{dst}.csv")
+    saisie = raw / "saisie_activites_rh.xlsx"           # saisie manuelle RH des activités (en attendant Strava)
+    if saisie.exists():
+        export_df(pd.read_excel(saisie, sheet_name="Saisie"), out, "01_raw_excel/saisie_activites_rh.csv")
 
 
 def postgres_source(out: Path) -> None:

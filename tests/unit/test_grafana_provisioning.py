@@ -117,6 +117,18 @@ def test_missing_rh_sync_is_a_simple_warning(rules):
     assert rule["noDataState"] == "OK"
 
 
+def test_alert_when_no_verified_backup_for_26h(rules):
+    rule = rules["sportdata-backup-stale"]
+    sql = _sql(rule)
+    assert rule["title"] == "Sauvegarde PostgreSQL absente"
+    # seule une sauvegarde relue avec succès compte ; aucune sauvegarde (pas de ligne) = alerte
+    assert "job_name = 'test_sauvegarde'" in sql and "status = 'success'" in sql
+    assert rule["labels"]["severity"] == "critical"
+    threshold = next(d for d in rule["data"] if d["refId"] == "C")["model"]["conditions"][0]["evaluator"]
+    assert threshold == {"type": "gt", "params": [26]}
+    assert rule["noDataState"] == "Alerting"
+
+
 def test_monitoring_dashboard_shows_last_rh_sync_and_strava_events():
     titles = _panel_sql(_dashboard("pipeline_monitoring.json"))
     assert "rh_loader" in titles["Dernière synchronisation RH (h)"]

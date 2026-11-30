@@ -92,3 +92,84 @@ def test_non_concerne_une_seule_fois(params):
         ("aucune", "non_concerne")
     # passage du vélo à la voiture : le dernier statut ne doit pas rester « conforme »
     assert decide_trajet(car, "1 rue X", PREV_OK, params, "osrm") == ("inserer_non_concerne", "non_concerne")
+
+
+def test_salaries_absents_du_fichier_exclus_du_referentiel_publie():
+    # un salarié retiré du fichier RH (parti) reste en base mais ne touche plus de prime
+    from sportdata.rh.loader import REFERENTIEL_SALARIES_SQL
+    assert "WHERE s.present_dans_fichier" in REFERENTIEL_SALARIES_SQL
+
+
+def test_chargement_rh_ne_publie_pas_les_referentiels():
+    # write-audit-publish : rh_loader écrit en base ; la publication MinIO est une étape distincte, après test_rh
+    import inspect
+    from sportdata.rh import loader
+    assert "put_parquet" not in inspect.getsource(loader._load)
+    assert "put_parquet" in inspect.getsource(loader.publish_referentiels)
+
+
+# ------------------------------------- panne passagère du calcul de distance (BAN / OSRM)
+class TrajetConn:
+    """Connexion simulée : dernier contrôle connu de chaque salarié, journal des insertions."""
+
+    def __init__(self, last_rows):
+        self.last_rows, self.inserts = last_rows, []
+
+    def execute(self, sql, params=None):
+        if sql.startswith("SELECT DISTINCT ON"):
+            rows = self.last_rows
+
+            class Cur:
+                def fetchall(self):
+                    return rows
+            return Cur()
+        self.inserts.append((sql, params))
+
+
+class Provider:
+    def __init__(self, result=None):
+        self.result = result
+
+    def route(self, *args):
+        from sportdata.geo.providers import RoutingError
+        if self.result is None:
+            raise RoutingError("BAN / OSRM indisponibles")
+        return self.result
+
+
+def _df(address="1 rue X"):
+    import pandas as pd
+    return pd.DataFrame([{"id_salarie": 1, "moyen_deplacement": "Marche/running", "adresse_domicile": address}])
+
+
+def test_panne_du_fournisseur_conserve_la_derniere_distance_valide(params, monkeypatch):
+    # une indisponibilité d'une nuit ne doit pas faire perdre la prime (statut « erreur »)
+    from sportdata.rh import loader
+    monkeypatch.setattr(loader.time, "sleep", lambda s: None)
+    conn = TrajetConn([(1, "haversine", 3.0, "1 rue X", 15.0, "conforme")])   # repli de la veille
+    stats = loader.validate_trajets(conn, _df(), params, Provider(), "osrm")
+    assert conn.inserts == [] and stats["erreur"] == 0
+    assert stats["conserves"] == 1 and stats["conforme"] == 1
+
+
+def test_panne_apres_demenagement_reste_une_erreur(params, monkeypatch):
+    from sportdata.rh import loader
+    monkeypatch.setattr(loader.time, "sleep", lambda s: None)
+    conn = TrajetConn([(1, "osrm", 3.0, "ancienne adresse", 15.0, "conforme")])
+    stats = loader.validate_trajets(conn, _df("2 rue Y"), params, Provider(), "osrm")
+    assert stats["erreur"] == 1 and "'erreur'" in conn.inserts[0][0]
+
+
+def test_repli_a_vol_d_oiseau_est_trace(params, monkeypatch):
+    from sportdata.geo.providers import RouteResult
+    from sportdata.rh import loader
+    monkeypatch.setattr(loader.time, "sleep", lambda s: None)
+    conn = TrajetConn([])
+    stats = loader.validate_trajets(conn, _df(), params, Provider(RouteResult(4.0, None, "haversine")), "osrm")
+    assert stats["repli"] == 1 and conn.inserts[0][1][6] == "haversine"
+
+
+def test_referentiel_publie_pseudonymise():
+    from sportdata.rh.loader import REFERENTIEL_SALARIES_SQL
+    assert "s.nom" not in REFERENTIEL_SALARIES_SQL and "s.prenom" not in REFERENTIEL_SALARIES_SQL
+    assert "s.id_salarie" in REFERENTIEL_SALARIES_SQL

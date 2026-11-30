@@ -117,7 +117,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
     ["≈ 208 k€", "coût annuel total", "2,6 % de la masse salariale", C.accent2],
     ["62 / 161", "salariés éligibles à la prime", "≈ 122 k€ (au prorata des mois de trajets)", C.accent1],
     ["73 / 161", "salariés éligibles bien-être", "365 jours · ≈ 85 k€", C.accent4],
-    ["362 + 35", "tests automatisés + contrôles qualité", "TDD · un test après chaque étape", C.accent3],
+    ["444 + 38", "tests automatisés + contrôles qualité", "TDD · un test après chaque étape", C.accent3],
   ];
   stats.forEach(([big, lab, sub, col], i) => {
     const x = 0.6 + i * 3.08;
@@ -200,8 +200,8 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   pres.addSection({ title: "Solution" });
   // 6 – MCD
   s = contentSlide("Solution", "Modèle conceptuel de données");
-  s.addImage({ path: A("mcd.png"), x: 0.75, y: 1.35, w: 11.85, h: 5.5, objectName: "MCD", altText: "MCD Merise" });
-  s.addNotes("11 entités : le salarié est au centre, avec l'historique de ses versions (ajout seul) et son consentement Strava. L'activité porte l'indicateur de trajet domicile-travail ; elle vit dans Redpanda et Delta, pas dans une table SQL.");
+  s.addImage({ path: A("mcd.png"), x: 0.75, y: 1.49, w: 11.85, h: 5.22, objectName: "MCD", altText: "MCD Merise" });
+  s.addNotes("12 entités : le salarié est au centre, avec l'historique de ses versions (ajout seul) et son consentement Strava. L'activité porte l'indicateur de trajet domicile-travail ; elle vit dans Redpanda et Delta, pas dans une table SQL. En attendant Strava, une ligne du fichier de saisie RH publie une activité (SAISIE_ACTIVITE).");
 
   // 7 – Architecture
   s = contentSlide("Solution", "Architecture : un flux de bout en bout");
@@ -231,7 +231,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
     ["FaRunning", "2. Strava", "4 864 activités + 21 094 trajets (simulés) ou API réelle"],
     ["FaStream", "3. Redpanda", "Événements publiés directement, au même format, sans doublon"],
     ["FaLayerGroup", "4. Bronze → silver", "Spark Streaming, MERGE dédoublonné (Delta)"],
-    ["FaCalculator", "5. Gold", "Règle des 50 % et prorata ; recalcul auto, publié si testé"],
+    ["FaCalculator", "5. Gold", "Règle des 50 % et prorata ; testé, puis publié en 1 transaction"],
     ["FaChartBar", "6. Restitution", "Metabase, Slack, Grafana : alertes avec les logs du test"]];
   for (let i = 0; i < steps.length; i++) {
     const col = i % 3, row = Math.floor(i / 3), x = 0.6 + col * 4.12, y = 1.5 + row * 2.65;
@@ -310,7 +310,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   text(s, "Synchronisation RH à 4 h", { x: 1.8, y: 1.8, w: 4.6, h: 0.6, fontSize: 18, bold: true, color: C.text2, valign: "middle" });
   bullets(s, ["Les RH modifient les fichiers Excel ; sportdata-init les relit chaque nuit",
     "Ajout seul : une nouvelle version seulement si le contenu change (empreinte)",
-    "Rien n'est supprimé : une ligne effacée par erreur reste en base et est signalée",
+    "Rien n'est supprimé : un salarié retiré reste en base, signalé, sans avantage",
     "Fichier invalide : rien n'est écrit, alerte ; le reste du pipeline continue",
     "« Synchro RH absente » : simple avertissement, non bloquant"], { x: 0.85, y: 2.6, w: 5.5, h: 3.6, fontSize: 14 });
   card(s, 6.75, 1.5, 5.95, 4.85, C.background2, "strava");
@@ -325,20 +325,20 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
 
   // 12 – Qualité
   s = contentSlide("Solution", "Qualité : tests écrits d'abord, contrôles à chaque étape");
-  s.addChart(pres.charts.BAR, [{ name: "Tests", labels: ["Unitaires", "Spark", "Intégration"], values: [324, 29, 9] }],
+  s.addChart(pres.charts.BAR, [{ name: "Tests", labels: ["Unitaires", "Spark", "Intégration"], values: [399, 35, 10] }],
     { x: 0.6, y: 1.45, w: 5.6, h: 3.6, barDir: "bar", chartColors: [HEX.accent4], showTitle: true,
-      title: "362 tests automatisés (TDD), tous verts", titleFontSize: 15, titleColor: HEX.dk1, showValue: true,
+      title: "444 tests automatisés (TDD), tous verts", titleFontSize: 15, titleColor: HEX.dk1, showValue: true,
       dataLabelPosition: "outEnd", showLegend: false, valAxisHidden: true, valGridLine: { style: "none" },
       catGridLine: { style: "none" }, catAxisOrientation: "maxMin", ...chartText });
   text(s, "Tests écrits avant le code et rejoués à chaque build d'image : une régression bloque le déploiement.",
     { x: 0.6, y: 5.25, w: 5.6, h: 1.0, fontSize: 14, color: MUTED, valign: "top" });
   card(s, 6.7, 1.5, 6.0, 4.8, C.background2, "soda");
-  text(s, [{ text: "35 contrôles Soda", options: { bold: true, color: HEX.dk2 } },
-    { text: "  ·  33 OK · 1 avertissement", options: { color: MUTED } }], { x: 6.95, y: 1.7, w: 5.6, h: 0.5, fontSize: 18 });
+  text(s, [{ text: "38 contrôles Soda", options: { bold: true, color: HEX.dk2 } },
+    { text: "  ·  en simulation : 37 exécutés, 36 OK · 1 avertissement", options: { color: MUTED } }], { x: 6.95, y: 1.7, w: 5.6, h: 0.5, fontSize: 18 });
   bullets(s, ["Activités (silver, Spark) : distance ≥ 0, fin > début, vitesse < 60 km/h, durée < 12 h, trajet avec distance",
     "Type connu, distance vide ⇔ sport sans distance ; salarié existant ; unicité ; fraîcheur (avec l'API Strava réelle)",
-    "RH : salaire > 0, historique sans doublon, salariés absents du fichier, géocodage douteux",
-    "Gold : une ligne de KPI, coûts ≥ 0, prime < 50 % du salaire",
+    "RH : salaire > 0, historique sans doublon, absents du fichier, géocodage douteux, repli à vol d'oiseau",
+    "Gold (staging puis publié) : aucun nom, une ligne de KPI, coûts ≥ 0, prime < 50 % du salaire",
     "Exécutés comme étapes test_* du pipeline : un échec arrête le cycle et alerte Grafana"],
     { x: 6.95, y: 2.35, w: 5.5, h: 3.8, fontSize: 14 });
   s.addNotes("Les contraintes en base sont la première ligne de défense ; Soda et les contrôles métier valident chaque étape avant la suivante (write-audit-publish : un résultat non conforme n'est jamais publié).");
@@ -348,7 +348,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   s.addImage({ path: A("grafana_top.png"), x: 0.6, y: 1.45, w: 8.3, h: 4.5, objectName: "Grafana", altText: "Tableau de bord Grafana" });
   bullets(s, ["Chaque étape et chaque test trace statut, durée, volumes et logs",
     "Volumétrie par couche : bronze, silver, gold",
-    "4 alertes : test ou étape en échec, gold non publié, synchro RH absente (simple avertissement)",
+    "5 alertes : test ou étape en échec, gold non publié, sauvegarde absente, synchro RH absente (avertissement)",
     "Un clic vers le diagnostic : logs et contrôles du test en échec",
     "Redpanda Console : retard des consommateurs (lag = 0)"], { x: 9.2, y: 1.5, w: 3.5, h: 4.8, fontSize: 15 });
   text(s, "Incident détecté pendant les tests : une transaction Soda restée ouverte bloquait le TRUNCATE du job gold. Corrigé par la fermeture des connexions, un lock_timeout et un timeout sur les transactions inactives.",
@@ -361,7 +361,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   s = contentSlide("Résultats", "Restitution : le tableau de bord Metabase");
   s.addImage({ path: A("metabase_top.png"), x: 0.6, y: 1.45, w: 8.6, h: 4.54, objectName: "Metabase", altText: "Tableau de bord Metabase" });
   bullets(s, ["17 visuels : coûts, éligibles, jours, pratique, coût par BU, trajets conformes par mois, détail par salarié",
-    "Source : schéma gold, rôle bi_reader en lecture seule",
+    "Source : schéma gold pseudonymisé (ID salarié, aucun nom), rôle bi_reader en lecture seule",
     "Provisionné par API à l'initialisation et exporté en JSON : reproductible",
     "Historique des indicateurs à chaque recalcul"], { x: 9.5, y: 1.5, w: 3.2, h: 5.0, fontSize: 14 });
   s.addNotes("Metabase est l'équivalent de Power BI autorisé par la consigne, et fonctionne sous Linux. L'export de définition est dans Livrable/.");
@@ -409,12 +409,12 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
 
   // 17 – Sécurité
   s = contentSlide("Résultats", "Sécurité des données RH");
-  const sec = [["FaKey", "Secrets", ".env non versionné, modèle commenté sans secret, chmod 600"],
+  const sec = [["FaKey", "Secrets", ".env non versionné (chmod 600), modèle sans secret, sessions Metabase signées"],
     ["FaUserShield", "Moindre privilège", "Un rôle Postgres par usage ; BI en lecture seule ; historique RH non modifiable"],
-    ["FaUserSecret", "Minimisation", "Ni adresse ni trace GPS dans le lakehouse ; consentement Strava révocable"],
+    ["FaUserSecret", "Minimisation", "Lakehouse et BI : ID salarié seul, ni nom, ni adresse, ni GPS ; consentement Strava révocable"],
     ["FaNetworkWired", "Exposition réduite", "Ports liés à 127.0.0.1, réseau Docker interne, SCRAM-SHA-256"],
-    ["FaGithub", "Dépôt", "Fichiers RH exclus du Git ; conteneurs sans root"],
-    ["FaShieldAlt", "Robustesse", "Contraintes en base, idempotence, write-audit-publish, alertes"]];
+    ["FaGithub", "Dépôt", "Fichiers RH exclus du Git ; images figées par digest ; conteneurs sans root"],
+    ["FaShieldAlt", "Robustesse", "Write-audit-publish, gold basculé en 1 transaction, sauvegarde testée"]];
   for (let i = 0; i < sec.length; i++) {
     const col = i % 3, row = Math.floor(i / 3), x = 0.6 + col * 4.12, y = 1.5 + row * 2.6;
     card(s, x, y, 3.75, 2.25, C.background2, i);
@@ -429,7 +429,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   // 18 – Démo
   s = contentSlide("Conclusion", "Démonstration live");
   const demo = [["compose up -d", "Démarrage : chaque étape d'init est testée"],
-    ["Redpanda Console", "Topic strava.activites, retard des consommateurs"], ["run --rm live --count 3", "Nouvelles activités → messages Slack en < 1 s"],
+    ["Redpanda Console", "Topic strava.activites, retard des consommateurs"], ["Mode démo", "Une activité toutes les 1 à 3 min → message Slack en < 1 s"],
     ["Metabase", "KPI : coûts, éligibles, pratique sportive"], ["INSERT d'un paramètre", "Recalcul automatique, testé puis publié"],
     ["Grafana", "Étapes, tests, alertes et logs"]];
   demo.forEach(([a, b], i) => {
@@ -445,7 +445,7 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   card(s, 0.6, 5.2, 12.1, 1.2, C.background2, "urls");
   text(s, "Metabase\u00A0localhost:3001  ·  Grafana\u00A0localhost:3000  ·  Redpanda Console\u00A0localhost:8080  ·  MinIO\u00A0localhost:9001  ·  Adminer\u00A0localhost:8082  ·  Spark UI\u00A0localhost:4040",
     { x: 0.85, y: 5.2, w: 11.6, h: 1.2, fontSize: 15, color: C.text2, valign: "middle" });
-  s.addNotes("Prévoir environ 8 minutes. Lancer docker compose up -d avant la soutenance ; garder une requête INSERT prête (dans Adminer) pour montrer le recalcul automatique.");
+  s.addNotes("Prévoir environ 8 minutes. Lancer docker compose up -d avant la soutenance, puis le mode démo (docker compose --profile demo up -d demo) ; l'arrêter à la fin (docker compose --profile demo stop demo) ; garder une requête INSERT prête (dans Adminer) pour montrer le recalcul automatique.");
 
   // 19 – Suites
   s = pres.addSlide({ masterName: "CONCLUSION", sectionTitle: "Conclusion" });
@@ -453,8 +453,8 @@ const chartText = { catAxisLabelFontFace: "+mn-lt", valAxisLabelFontFace: "+mn-l
   text(s, "Limites du POC", { x: 0.6, y: 1.55, w: 5.8, h: 0.5, fontSize: 20, bold: true, color: "F4A261" });
   s.addText(["Activités simulées tant que l'API Strava n'est pas branchée",
     "Congés non déduits des jours ouvrés (dates absentes des fichiers RH)",
-    "Slack en dry-run tant qu'aucun webhook n'est fourni",
-    "Plateforme mono-nœud, comptes MinIO non séparés"].map((t2, i, arr) =>
+    "Alertes Grafana sans canal d'envoi (webhook Slack à brancher)",
+    "Plateforme mono-nœud, Redpanda en mode dev, comptes MinIO non séparés"].map((t2, i, arr) =>
     ({ text: t2, options: { bullet: true, breakLine: i < arr.length - 1 } })),
   { isTextBox: true, x: 0.6, y: 2.15, w: 5.8, h: 3.4, fontSize: 16, color: "FFFFFF", paraSpaceAfter: 10, valign: "top", margin: 0 });
   text(s, "Prochaines étapes", { x: 7.0, y: 1.55, w: 5.7, h: 0.5, fontSize: 20, bold: true, color: "8AD1C2" });

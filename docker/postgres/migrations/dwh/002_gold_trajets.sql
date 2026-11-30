@@ -5,8 +5,6 @@
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS gold.trajet_mensuel (
     id_salarie         INTEGER,
-    nom                TEXT,
-    prenom             TEXT,
     business_unit      TEXT,
     moyen_deplacement  TEXT,
     mois               DATE,

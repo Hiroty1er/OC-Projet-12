@@ -6,8 +6,12 @@ from sportdata.init_pipeline import InitOps, build_steps, build_sync_steps, chec
 from sportdata.monitoring.runs import MemoryRecorder
 from sportdata.pipeline import CycleFailed, ValidationFailed, run_cycle
 
-EXPECTED_ORDER = ["test_migrations", "rh_loader", "test_rh", "test_referentiels", "strava_topic",
-                  "test_strava_topic", "generator_history", "test_activites", "metabase_provision", "test_metabase"]
+EXPECTED_ORDER = ["test_migrations", "rh_loader", "test_rh", "publication_referentiels", "test_referentiels",
+                  "strava_topic",
+                  "test_strava_topic", "generator_history", "test_activites", "saisie_activites", "test_saisie_activites",
+                  "metabase_provision", "test_metabase"]
+SYNC_ORDER = ["rh_loader", "test_rh", "publication_referentiels", "test_referentiels", "saisie_activites",
+              "test_saisie_activites"]
 
 
 def _ops(calls, fail_on=None):
@@ -18,9 +22,11 @@ def _ops(calls, fail_on=None):
                 raise ValidationFailed(f"{name} non conforme")
         return fn
     return InitOps(test_migrations=op("test_migrations"),
-                   load_rh=op("rh_loader"), test_rh=op("test_rh"), test_referentiels=op("test_referentiels"),
+                   load_rh=op("rh_loader"), test_rh=op("test_rh"),
+                   publish_referentiels=op("publication_referentiels"), test_referentiels=op("test_referentiels"),
                    setup_topic=op("strava_topic"), test_topic=op("test_strava_topic"),
                    generate_history=op("generator_history"), test_activites=op("test_activites"),
+                   load_saisie=op("saisie_activites"), test_saisie=op("test_saisie_activites"),
                    provision_metabase=op("metabase_provision"), test_metabase=op("test_metabase"))
 
 
@@ -95,13 +101,20 @@ def test_topic_vide_accepte_en_mode_api_strava():
 def test_sync_cycle_reloads_rh_files_then_tests():
     calls, rec = [], MemoryRecorder()
     assert run_cycle(rec, build_sync_steps(_ops(calls))).ok
-    assert calls == ["rh_loader", "test_rh", "test_referentiels"]
+    assert calls == SYNC_ORDER          # fichiers RH / Sport, puis saisie manuelle des activités
 
 
 def test_failed_sync_stops_at_the_failing_test():
     calls = []
     result = run_cycle(MemoryRecorder(), build_sync_steps(_ops(calls, fail_on="test_rh")))
     assert calls == ["rh_loader", "test_rh"] and not result.ok
+    # des données RH refusées par test_rh ne sont jamais publiées pour Spark (référentiels MinIO)
+    assert "publication_referentiels" not in calls
+
+
+def test_referentiel_compare_aux_seuls_salaries_presents_dans_le_fichier():
+    from sportdata.init_pipeline import NB_SALARIES_PRESENTS_SQL
+    assert "WHERE present_dans_fichier" in NB_SALARIES_PRESENTS_SQL
 
 
 # ------------------------------------------------------- migrations (avant le cycle)
@@ -268,6 +281,30 @@ def test_daemon_keeps_running_after_a_failed_sync():
     assert events == ["sync", "sync"]                   # un échec nocturne n'arrête pas le démon
 
 
+def test_daemon_backs_up_every_night_even_after_a_failed_sync():
+    # la sauvegarde ne dépend pas du succès de la synchronisation (ni de l'initialisation)
+    from sportdata.init_pipeline import run_daemon
+    clock, events = Clock(datetime(2026, 11, 14, 10, 0, tzinfo=PARIS)), []
+    run_daemon("04:00", init_ok=True, run_init=lambda: True, run_sync=lambda: events.append("sync") or False,
+               run_backup=lambda: events.append("sauvegarde") or True,
+               now_fn=clock.now, sleep_fn=clock.sleep, should_stop=lambda: len(events) >= 4)
+    assert events == ["sync", "sauvegarde", "sync", "sauvegarde"]
+    events.clear()
+    run_daemon("04:00", init_ok=False, run_init=lambda: events.append("init") or False,
+               run_sync=lambda: True, run_backup=lambda: events.append("sauvegarde") or True,
+               now_fn=clock.now, sleep_fn=clock.sleep, should_stop=lambda: len(events) >= 2)
+    assert events == ["init", "sauvegarde"]
+
+
+def test_cli_backup_runs_only_the_backup_cycle():
+    from sportdata.init_pipeline import cli
+    calls = []
+    ops = _ops(calls)
+    ops.backup, ops.test_backup = (lambda ctx: calls.append("sauvegarde")), (lambda ctx: calls.append("test_sauvegarde"))
+    assert cli(["--backup"], recorder=MemoryRecorder(), ops=ops, migrate=lambda: calls.append("migr")) == 0
+    assert calls == ["sauvegarde", "test_sauvegarde"]
+
+
 def test_daemon_stops_promptly_on_sigterm():
     from sportdata.init_pipeline import run_daemon
     clock, sleeps = Clock(datetime(2026, 11, 14, 10, 0, tzinfo=PARIS)), []
@@ -296,7 +333,7 @@ def test_cli_sync_runs_only_the_sync_cycle(monkeypatch):
     monkeypatch.setenv("POSTGRES_PASSWORD", "secret-admin")
     calls = []
     assert cli(["--sync"], recorder=MemoryRecorder(), ops=_ops(calls), migrate=lambda: calls.append("migr")) == 0
-    assert calls == ["rh_loader", "test_rh", "test_referentiels"]
+    assert calls == SYNC_ORDER
     assert "POSTGRES_PASSWORD" not in os.environ        # inutile à la synchronisation
 
 
@@ -340,3 +377,23 @@ def test_daemon_retry_skips_migrations_already_applied(monkeypatch):
     init_pipeline.cli([], recorder=MemoryRecorder(), ops=_ops(calls, fail_on="test_metabase"),
                       migrate=lambda: calls.append("migr"))
     assert calls.count("migr") == 1                      # le cycle a échoué après les migrations
+
+
+def test_staging_check_does_not_require_access_to_the_staging_schema():
+    # app_writer n'a aucun droit sur gold_staging : to_regclass y échouerait (permission denied)
+    from sportdata.init_pipeline import REQUIRED_OBJECTS
+    db, sql = REQUIRED_OBJECTS["gold_staging.avantage_salarie"]
+    assert db == "dwh" and "to_regclass" not in sql and "pg_namespace" in sql
+
+
+def test_referentiel_sans_nom_ni_prenom():
+    # pseudonymisation : en aval de la base source, les salariés ne sont identifiés que par leur ID
+    sal = _salaries().assign(nom="Mendes", prenom="Juliette")
+    issues = " | ".join(check_referentiels(sal, _sports(), nb_salaries_source=3, nb_sports_source=2))
+    assert "nom" in issues and "prenom" in issues
+
+
+def test_migrations_check_that_gold_has_no_name_columns():
+    from sportdata.init_pipeline import REQUIRED_OBJECTS
+    db, sql = REQUIRED_OBJECTS["gold sans nom ni prénom"]
+    assert db == "dwh" and "'nom'" in sql and "'prenom'" in sql and "NOT EXISTS" in sql

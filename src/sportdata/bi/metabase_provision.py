@@ -2,7 +2,8 @@
 
 Idempotent : crée le compte administrateur au premier lancement, déclare la
 source « DWH Sport Data » (rôle bi_reader en lecture seule, schéma gold), puis
-(re)crée la collection, les questions SQL et le tableau de bord. Les
+met à jour sur place la collection, les questions SQL et le tableau de bord, sans
+rien supprimer (identifiants stables, questions ajoutées par les RH conservées). Les
 définitions sont exportées dans docs/export/dashboard_export.json.
 
 Usage : python -m sportdata.bi.metabase_provision
@@ -76,7 +77,7 @@ CARDS = [
      "line", {"graph.dimensions": ["computed_at"], "graph.metrics": ["cout_total", "cout_prime", "cout_bien_etre"]},
      (8, 18, 16, 6)),
     ("trajets", "Contrôle des déclarations de trajet (moyens sportifs)",
-     "SELECT prenom, nom, moyen_deplacement, round(distance_km::numeric, 1) AS distance_km, seuil_km,\n"
+     "SELECT id_salarie::text AS id_salarie, moyen_deplacement, round(distance_km::numeric, 1) AS distance_km, seuil_km,\n"
      "       statut_trajet, nb_mois_trajet_conformes AS mois_conformes,\n"
      "       round((100 * taux_jours_trajet_moyen)::numeric) AS pct_jours_trajet, eligible_prime,\n"
      "       round(montant_prime) AS prime\n"
@@ -89,7 +90,7 @@ CARDS = [
      "bar", {"graph.dimensions": ["mois"], "graph.metrics": ["conformes", "non_conformes"],
              "stackable.stack_type": "stacked"}, (0, 31, 24, 6)),
     ("detail", "Détail des avantages par salarié",
-     "SELECT prenom, nom, business_unit, sport_declare, nb_activites_12m AS activites_hors_trajets,\n"
+     "SELECT id_salarie::text AS id_salarie, business_unit, sport_declare, nb_activites_12m AS activites_hors_trajets,\n"
      "       eligible_bien_etre,\n"
      "       jours_bien_etre, round(cout_bien_etre) AS cout_bien_etre, eligible_prime,\n"
      "       round(montant_prime) AS prime\n"
@@ -144,6 +145,13 @@ def _items(res):
     return res["data"] if isinstance(res, dict) and "data" in res else res
 
 
+def apply_french_formatting(mb) -> None:
+    """Affichage à la française : la locale « fr » ne change pas les séparateurs des nombres
+    (Metabase afficherait « 207,668 € ») ; virgule décimale et espace pour les milliers."""
+    mb.call("PUT", "/setting/site-locale", json={"value": "fr"})
+    mb.call("PUT", "/setting/custom-formatting", json={"value": {"type/Number": {"number_separators": ", "}}})
+
+
 def ensure_database(mb: Metabase) -> int:
     details = {"host": os.environ.get("PG_HOST", "postgres"), "port": int(os.environ.get("PG_PORT", "5432")),
                "dbname": "dwh", "user": "bi_reader", "password": os.environ["BI_READER_PASSWORD"], "ssl": False,
@@ -155,44 +163,94 @@ def ensure_database(mb: Metabase) -> int:
     return mb.call("POST", "/database", json={"engine": "postgres", "name": DB_NAME, "details": details})["id"]
 
 
-def reset_collection(mb: Metabase) -> int:
+MARKER = "sportdata:"       # description des cartes gérées par ce code (les autres ne sont jamais touchées)
+
+
+def ensure_collection(mb: Metabase) -> int:
     for c in mb.call("GET", "/collection"):
         if c.get("name") == COLLECTION and not c.get("archived"):
-            for item in _items(mb.call("GET", f"/collection/{c['id']}/items")):
-                kind = {"card": "card", "dashboard": "dashboard"}.get(item.get("model"))
-                if kind:
-                    mb.call("DELETE", f"/{kind}/{item['id']}")
             return c["id"]
     return mb.call("POST", "/collection", json={"name": COLLECTION, "description": "POC – restitution des KPI"})["id"]
+
+
+def _card_payload(key: str, title: str, sql: str, display: str, viz: dict, coll: int, db_id: int) -> dict:
+    return {"name": title, "description": MARKER + key, "display": display, "collection_id": coll,
+            "visualization_settings": viz,
+            "dataset_query": {"type": "native", "database": db_id, "native": {"query": sql}}}
+
+
+def sync_dashboard(mb, db_id: int) -> int:
+    """Met à jour la collection et le tableau de bord SANS rien supprimer.
+
+    - les cartes du code (repérées par leur description « sportdata:<clé> », ou par leur titre pour
+      celles créées par une version précédente) sont mises à jour sur place : mêmes identifiants ;
+    - une carte retirée du code est archivée (récupérable dans la corbeille de Metabase) ;
+    - le tableau de bord garde son identifiant (liens et favoris des RH valides) ;
+    - les questions ajoutées par les RH, et leurs emplacements sur le tableau de bord, sont conservés."""
+    coll = ensure_collection(mb)
+    items = _items(mb.call("GET", f"/collection/{coll}/items"))
+    by_title = {title: key for key, title, *_ in CARDS}
+    managed, legacy = {}, {}
+    for item in items:
+        if item.get("model") != "card":
+            continue
+        card = mb.call("GET", f"/card/{item['id']}")
+        desc = card.get("description") or ""
+        if desc.startswith(MARKER):
+            managed.setdefault(desc[len(MARKER):], card["id"])
+        elif card.get("name") in by_title:
+            legacy.setdefault(by_title[card["name"]], card["id"])
+
+    card_ids = {}
+    for key, title, sql, display, viz, _pos in CARDS:
+        payload = _card_payload(key, title, sql, display, viz, coll, db_id)
+        cid = managed.pop(key, None) or legacy.get(key)
+        if cid:
+            mb.call("PUT", f"/card/{cid}", json=payload)
+        else:
+            cid = mb.call("POST", "/card", json=payload)["id"]
+        card_ids[key] = cid
+    for key, cid in managed.items():                     # cartes retirées du code
+        log.info("carte %s retirée du tableau de bord : archivée", key)
+        mb.call("PUT", f"/card/{cid}", json={"archived": True})
+
+    dash_ids = [i["id"] for i in items if i.get("model") == "dashboard" and i.get("name") == DASHBOARD]
+    if dash_ids:
+        dash_id = max(dash_ids)
+    else:
+        dash_id = mb.call("POST", "/dashboard", json={
+            "name": DASHBOARD, "collection_id": coll,
+            "description": "KPI du POC : coût des avantages, éligibilité, pratique sportive, contrôle des "
+                           "déclarations."})["id"]
+    current = mb.call("GET", f"/dashboard/{dash_id}").get("dashcards") or []
+    existing = {dc.get("card_id"): dc["id"] for dc in current}
+    ours = set(card_ids.values()) | set(managed.values())
+    dashcards = []
+    for i, (key, *_rest, (col, row, w, h)) in enumerate(CARDS):
+        cid = card_ids[key]
+        dashcards.append({"id": existing.get(cid, -(i + 1)), "card_id": cid, "col": col, "row": row,
+                          "size_x": w, "size_y": h, "parameter_mappings": [], "visualization_settings": {}})
+    dashcards += [dc for dc in current if dc.get("card_id") not in ours]      # ajouts des RH
+    mb.call("PUT", f"/dashboard/{dash_id}", json={"dashcards": dashcards})
+    return dash_id
 
 
 def provision() -> dict:
     mb = Metabase(os.environ.get("METABASE_URL", "http://metabase:3000"))
     mb.login(os.environ["METABASE_ADMIN_EMAIL"], os.environ["METABASE_ADMIN_PASSWORD"])
+    apply_french_formatting(mb)
     db_id = ensure_database(mb)
     mb.call("POST", f"/database/{db_id}/sync_schema")
-    coll = reset_collection(mb)
-
-    dashcards, export_cards = [], []
-    for i, (key, title, sql, display, viz, (col, row, w, h)) in enumerate(CARDS):
-        card = mb.call("POST", "/card", json={
-            "name": title, "display": display, "collection_id": coll, "visualization_settings": viz,
-            "dataset_query": {"type": "native", "database": db_id, "native": {"query": sql}}})
-        dashcards.append({"id": -(i + 1), "card_id": card["id"], "col": col, "row": row,
-                          "size_x": w, "size_y": h, "parameter_mappings": [], "visualization_settings": {}})
-        export_cards.append({"key": key, "title": title, "display": display, "sql": sql,
-                             "visualization_settings": viz, "position": {"col": col, "row": row, "w": w, "h": h}})
-
-    dash = mb.call("POST", "/dashboard", json={
-        "name": DASHBOARD, "collection_id": coll,
-        "description": "KPI du POC : coût des avantages, éligibilité, pratique sportive, contrôle des déclarations."})
-    mb.call("PUT", f"/dashboard/{dash['id']}", json={"dashcards": dashcards})
+    dash_id = sync_dashboard(mb, db_id)
+    export_cards = [{"key": key, "title": title, "display": display, "sql": sql, "visualization_settings": viz,
+                     "position": {"col": col, "row": row, "w": w, "h": h}}
+                    for key, title, sql, display, viz, (col, row, w, h) in CARDS]
 
     export = {"metabase_version": mb.call("GET", "/session/properties").get("version", {}).get("tag"),
               "database": {"name": DB_NAME, "engine": "postgres", "dbname": "dwh", "schema": "gold",
                            "user": "bi_reader"},
               "collection": COLLECTION, "dashboard": DASHBOARD, "cards": export_cards,
-              "url": f"http://localhost:3001/dashboard/{dash['id']}"}
+              "url": f"http://localhost:3001/dashboard/{dash_id}"}
     try:
         EXPORT.parent.mkdir(parents=True, exist_ok=True)
         EXPORT.write_text(json.dumps(export, ensure_ascii=False, indent=2), encoding="utf-8")

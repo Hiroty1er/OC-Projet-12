@@ -5,9 +5,10 @@
     migrations SQL     (avant le cycle : elles mettent à jour le schéma de monitoring)
                        -> test_migrations    (objets attendus présents)
     rh_loader          -> test_rh            (Soda quality/checks/rh.yml)
-                       -> test_referentiels  (Parquet MinIO complets, sans données personnelles)
+    publication_referentiels -> test_referentiels (Parquet MinIO, publiés seulement après test_rh)
     strava_topic       -> test_strava_topic  (topic strava.activites présent, rétention illimitée)
     generator_history  -> test_activites     (historique Strava publié et conforme au contrat)
+    saisie_activites   -> test_saisie_activites (saisie manuelle RH des activités et trajets publiée)
     metabase_provision -> test_metabase      (tableau de bord complet, source en lecture seule)
 
    Le cycle s'arrête au premier échec. En cas de succès, le fichier INIT_MARKER
@@ -15,16 +16,22 @@
    (Spark, notifier Slack) démarrent.
 
 2. Puis le conteneur reste actif et synchronise chaque jour à SYNC_TIME (04:00,
-   Europe/Paris) les fichiers Excel RH / Sport modifiés par le service RH :
+   Europe/Paris) les fichiers Excel RH / Sport et la saisie manuelle des activités
+   modifiés par le service RH :
 
-    rh_loader -> test_rh -> test_referentiels      (ajout seul, sans doublon)
+    rh_loader -> test_rh -> publication_referentiels -> test_referentiels   (ajout seul, sans doublon)
+    saisie_activites -> test_saisie_activites      (seules les lignes nouvelles, modifiées ou supprimées)
 
    Un échec nocturne n'arrête rien : la base garde son dernier état valide, le test
    en échec est alerté dans Grafana et la synchronisation est retentée la nuit
    suivante. Si l'initialisation avait échoué, c'est elle qui est retentée.
 
+3. Chaque nuit, après la synchronisation (même en échec) : sauvegarde PostgreSQL
+
+    sauvegarde -> test_sauvegarde       (pg_dump des 3 bases, relecture, sportdata.backup)
+
 Relances manuelles : « docker compose run --rm init --sync » (synchronisation
-immédiate) ou « --once » (initialisation complète, puis sortie).
+immédiate), « --backup » (sauvegarde immédiate) ou « --once » (initialisation complète, puis sortie).
 
 Chaque étape et ses logs sont visibles dans Grafana (monitoring.pipeline_run /
 run_log) ; les logs des migrations sont dans « docker compose logs init ».
@@ -47,7 +54,8 @@ from sportdata.config import TZ
 from sportdata.pipeline import Step, assert_no_issues
 
 log = logging.getLogger("sportdata.init")
-PERSONAL_COLUMNS = ("adresse_domicile", "date_naissance")
+# données nominatives ou personnelles interdites en aval de la base source (pseudonymisation par ID)
+PERSONAL_COLUMNS = ("nom", "prenom", "adresse_domicile", "date_naissance")
 MIGRATIONS_DIR = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 MIGRATION_DATABASES = ("sport_source", "dwh")
 # objet attendu -> (base, requête renvoyant true s'il existe)
@@ -61,6 +69,15 @@ REQUIRED_OBJECTS = {
                                            "AND NOT attisdropped)"),
     "rh.salarie_historique": ("sport_source", "SELECT to_regclass('rh.salarie_historique') IS NOT NULL"),
     "gold.trajet_mensuel": ("dwh", "SELECT to_regclass('gold.trajet_mensuel') IS NOT NULL"),
+    "sport.saisie_activite": ("sport_source", "SELECT to_regclass('sport.saisie_activite') IS NOT NULL"),
+    # catalogue système (lisible par app_writer, qui n'a pas accès au schéma gold_staging)
+    # pseudonymisation : aucune colonne nom / prénom dans la couche gold ni dans son staging
+    "gold sans nom ni prénom": ("dwh", "SELECT NOT EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+                                       "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('gold', 'gold_staging') "
+                                       "AND a.attname IN ('nom', 'prenom') AND NOT a.attisdropped)"),
+    "gold_staging.avantage_salarie": ("dwh", "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n "
+                                             "ON n.oid = c.relnamespace WHERE n.nspname = 'gold_staging' "
+                                             "AND c.relname = 'avantage_salarie')"),
 }
 
 
@@ -84,6 +101,9 @@ def apply_migrations(root: Path = MIGRATIONS_DIR, connect_fn: Optional[Callable]
         log.info("migration %s : %s", db, f.name)
         with connect_fn(db) as conn:
             conn.execute(f.read_text(encoding="utf-8"))
+    # rôle de sauvegarde (son mot de passe vient du .env : il ne peut pas figurer dans un fichier SQL)
+    from sportdata.backup import ensure_backup_role
+    ensure_backup_role(connect_fn)
     log.info("migrations appliquées")
 
 
@@ -142,17 +162,20 @@ def api_mode() -> bool:
 
 
 def setup_topic(ctx) -> None:
-    """Étape strava_topic : topic des activités Strava (3 partitions, rétention illimitée)."""
+    """Étape strava_topic : topic des activités Strava (3 partitions, rétention illimitée,
+    écriture disque avant acquittement), configuration réappliquée à chaque démarrage."""
     from sportdata.strava.producer import TOPIC, ensure_topic
     ctx.details = {"topic": TOPIC, "cree": ensure_topic()}
 
 
 def test_topic(ctx) -> None:
-    from sportdata.strava.producer import _admin, check_topic, topic_retention
+    from sportdata.strava.producer import _admin, check_topic, topic_config
     topics = set(_admin().list_topics(timeout=10).topics)
-    retention = topic_retention() if "strava.activites" in topics else None
-    ctx.details = {"retention_ms": retention}
-    assert_no_issues(check_topic(topics, retention), "topic Strava")
+    present = "strava.activites" in topics
+    retention = topic_config("retention.ms") if present else None
+    write_caching = topic_config("write.caching") if present else None
+    ctx.details = {"retention_ms": retention, "write_caching": write_caching}
+    assert_no_issues(check_topic(topics, retention, write_caching), "topic Strava")
 
 
 _GENERATION: dict = {}      # transmis de generator_history à test_activites
@@ -204,13 +227,16 @@ def test_activites(ctx) -> None:
     assert_no_issues(check_activites(nb, produits, contract, api_mode()), "activités Strava (Redpanda)")
 
 
+NB_SALARIES_PRESENTS_SQL = "SELECT count(*) FROM rh.salarie WHERE present_dans_fichier"
+
+
 def test_referentiels(ctx) -> None:
     from sportdata.db import connect
     from sportdata.storage import get_parquet
     salaries = get_parquet("referentiels", "entreprise/salaries.parquet")
     sports = get_parquet("referentiels", "sportif/sports.parquet")
     with connect("sport_source") as conn:
-        nb_sal = conn.execute("SELECT count(*) FROM rh.salarie").fetchone()[0]
+        nb_sal = conn.execute(NB_SALARIES_PRESENTS_SQL).fetchone()[0]
         nb_sports = conn.execute("SELECT count(*) FROM ref.sport").fetchone()[0]
     ctx.rows_in, ctx.rows_out = len(salaries), len(sports)
     assert_no_issues(check_referentiels(salaries, sports, nb_sal, nb_sports), "référentiels MinIO")
@@ -262,6 +288,31 @@ def _load_rh(ctx) -> None:
     loader.load(ctx)
 
 
+def _backup(ctx) -> None:
+    from sportdata import backup
+    backup.sauvegarde(ctx)
+
+
+def _test_backup(ctx) -> None:
+    from sportdata import backup
+    backup.test_sauvegarde(ctx)
+
+
+def _publish_referentiels(ctx) -> None:
+    from sportdata.rh import loader
+    loader.publish_referentiels(ctx)
+
+
+def _load_saisie(ctx) -> None:
+    from sportdata.saisie import declarations
+    declarations.publish(ctx)
+
+
+def _test_saisie(ctx) -> None:
+    from sportdata.saisie import declarations
+    declarations.test_saisie(ctx)
+
+
 def _soda(dataset: str, name: str) -> Callable:
     def run(ctx) -> None:
         from sportdata.quality.runner import quality_step
@@ -274,13 +325,18 @@ class InitOps:
     test_migrations: Callable = test_migrations
     load_rh: Callable = _load_rh
     test_rh: Callable = _soda("rh", "test_rh")
+    publish_referentiels: Callable = _publish_referentiels
     test_referentiels: Callable = test_referentiels
     setup_topic: Callable = setup_topic
     test_topic: Callable = test_topic
     generate_history: Callable = _generate_history
     test_activites: Callable = test_activites
+    load_saisie: Callable = _load_saisie
+    test_saisie: Callable = _test_saisie
     provision_metabase: Callable = _provision_metabase
     test_metabase: Callable = test_metabase
+    backup: Callable = _backup
+    test_backup: Callable = _test_backup
 
 
 def build_steps(ops: InitOps = None) -> List[Step]:
@@ -289,24 +345,36 @@ def build_steps(ops: InitOps = None) -> List[Step]:
         Step("test_migrations", ops.test_migrations),
         Step("rh_loader", ops.load_rh),
         Step("test_rh", ops.test_rh),
+        Step("publication_referentiels", ops.publish_referentiels),
         Step("test_referentiels", ops.test_referentiels),
         Step("strava_topic", ops.setup_topic),
         Step("test_strava_topic", ops.test_topic),
         Step("generator_history", ops.generate_history),
         Step("test_activites", ops.test_activites),
+        Step("saisie_activites", ops.load_saisie),
+        Step("test_saisie_activites", ops.test_saisie),
         Step("metabase_provision", ops.provision_metabase),
         Step("test_metabase", ops.test_metabase),
     ]
 
 
 def build_sync_steps(ops: InitOps = None) -> List[Step]:
-    """Synchronisation nocturne des fichiers RH / Sport (ajout seul, sans doublon)."""
+    """Synchronisation nocturne des fichiers RH / Sport (ajout seul, sans doublon) et de la saisie RH."""
     ops = ops or InitOps()
     return [
         Step("rh_loader", ops.load_rh),
         Step("test_rh", ops.test_rh),
+        Step("publication_referentiels", ops.publish_referentiels),
         Step("test_referentiels", ops.test_referentiels),
+        Step("saisie_activites", ops.load_saisie),
+        Step("test_saisie_activites", ops.test_saisie),
     ]
+
+
+def build_backup_steps(ops: InitOps = None) -> List[Step]:
+    """Sauvegarde nocturne de PostgreSQL, indépendante du succès de la synchronisation."""
+    ops = ops or InitOps()
+    return [Step("sauvegarde", ops.backup), Step("test_sauvegarde", ops.test_backup)]
 
 
 def _marker() -> Path:
@@ -356,6 +424,18 @@ def sync_once(recorder=None, ops: InitOps = None) -> int:
     return 1
 
 
+def backup_once(recorder=None, ops: InitOps = None) -> int:
+    """Sauvegarde PostgreSQL (cycle sauvegarde -> test_sauvegarde)."""
+    from sportdata.pipeline import run_cycle
+    os.environ.pop("POSTGRES_PASSWORD", None)
+    result = run_cycle(_recorder(recorder), build_backup_steps(ops))
+    if result.ok:
+        log.info("sauvegarde PostgreSQL terminée et vérifiée")
+        return 0
+    log.error("sauvegarde PostgreSQL en échec à l'étape %s : %s", result.failed_step, result.error)
+    return 1
+
+
 # ------------------------------------------------------------------ démon nocturne
 def next_run(now: datetime, sync_time: str) -> datetime:
     """Prochaine occurrence (strictement après `now`) de l'heure locale HH:MM (Europe/Paris)."""
@@ -370,9 +450,11 @@ def next_run(now: datetime, sync_time: str) -> datetime:
 
 def run_daemon(sync_time: str, init_ok: bool, run_init: Callable[[], bool], run_sync: Callable[[], bool],
                now_fn: Callable[[], datetime] = lambda: datetime.now(TZ), sleep_fn: Callable = time.sleep,
-               should_stop: Callable[[], bool] = lambda: False, max_sleep_s: float = 60) -> None:
-    """Attend SYNC_TIME chaque jour puis synchronise (ou retente l'initialisation si elle avait échoué).
-    Un échec n'arrête pas le démon ; l'attente est découpée pour s'arrêter vite sur SIGTERM."""
+               should_stop: Callable[[], bool] = lambda: False, max_sleep_s: float = 60,
+               run_backup: Callable[[], bool] = lambda: True) -> None:
+    """Attend SYNC_TIME chaque jour puis synchronise (ou retente l'initialisation si elle avait échoué),
+    puis sauvegarde PostgreSQL dans tous les cas. Un échec n'arrête pas le démon ; l'attente est
+    découpée pour s'arrêter vite sur SIGTERM."""
     while not should_stop():
         target = next_run(now_fn(), sync_time)
         log.info("prochaine %s : %s", "synchronisation RH / Sport" if init_ok else "tentative d'initialisation",
@@ -388,6 +470,9 @@ def run_daemon(sync_time: str, init_ok: bool, run_init: Callable[[], bool], run_
             run_sync()
         else:
             init_ok = run_init()
+        if should_stop():
+            return
+        run_backup()
 
 
 def cli(argv: Optional[List[str]] = None, recorder=None, ops: InitOps = None,
@@ -396,9 +481,12 @@ def cli(argv: Optional[List[str]] = None, recorder=None, ops: InitOps = None,
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="initialisation complète puis sortie")
     mode.add_argument("--sync", action="store_true", help="synchronisation RH / Sport immédiate puis sortie")
+    mode.add_argument("--backup", action="store_true", help="sauvegarde PostgreSQL immédiate (et son test) puis sortie")
     args = parser.parse_args(argv)
     if args.sync:
         return sync_once(recorder, ops)
+    if args.backup:
+        return backup_once(recorder, ops)
 
     # Le mot de passe administrateur est retiré de l'environnement dès la fin des migrations ;
     # il n'est gardé (hors environnement) que si elles ont échoué, pour les retenter la nuit suivante.
@@ -424,7 +512,8 @@ def cli(argv: Optional[List[str]] = None, recorder=None, ops: InitOps = None,
     signal.signal(signal.SIGINT, lambda *_: stopping.append(1))
     run_daemon(os.environ.get("SYNC_TIME", "04:00"), init_ok=code == 0,
                run_init=lambda: main(migrate=migrate_once, recorder=recorder, ops=ops) == 0,
-               run_sync=lambda: sync_once(recorder, ops) == 0, should_stop=lambda: bool(stopping))
+               run_sync=lambda: sync_once(recorder, ops) == 0, should_stop=lambda: bool(stopping),
+               run_backup=lambda: backup_once(recorder, ops) == 0)
     log.info("arrêt demandé : fin du démon de synchronisation")
     return 0
 

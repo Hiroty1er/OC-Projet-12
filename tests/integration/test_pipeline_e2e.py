@@ -7,6 +7,7 @@
 - initialisation : chaque étape suivie de son test, toutes conformes ;
 - couche gold : règle des 50 % de jours ouvrés avec trajet, prime au prorata des mois conformes ;
 - synchronisation RH / Sport rejouée : aucune nouvelle ligne (ajout seul, sans doublon) ;
+- saisie manuelle RH des activités : chaque ligne publiée une fois, rejeu sans republication ;
 - changement de paramètre -> recalcul automatique de la couche gold (sans commande) ;
 - test du pipeline en échec -> pas de publication, logs consultables, alerte Grafana.
 """
@@ -131,13 +132,36 @@ def test_rh_sync_replayed_adds_no_row(conn):
     assert counts() == before
 
 
+def test_saisie_rh_publiee_une_seule_fois(conn):
+    """Saisie manuelle RH : chaque ligne du fichier est publiée, rejouer la synchronisation ne publie rien."""
+    from sportdata.init_pipeline import sync_once
+    from sportdata.saisie.declarations import parse_saisie, read_saisie, saisie_path
+    assert sync_once() == 0
+    conn.commit()
+    rows = read_saisie(saisie_path())
+    nb_lignes = len(parse_saisie(rows or [], None))
+    actives = lambda: conn.execute("SELECT count(*), max(publie_le) FROM sport.saisie_activite "  # noqa: E731
+                                   "WHERE annule_le IS NULL").fetchone()
+    before = actives()
+    assert before[0] == nb_lignes
+    assert sync_once() == 0
+    conn.commit()
+    assert actives() == before                          # aucune republication
+    with _dwh() as c:
+        last = c.execute("SELECT rows_out FROM monitoring.pipeline_run WHERE job_name = 'saisie_activites' "
+                         "AND status = 'success' ORDER BY id_run DESC LIMIT 1").fetchone()
+    assert last[0] == 0
+
+
 def test_last_init_cycle_runs_each_step_then_its_test():
     with _dwh() as c:
         rows = c.execute("""SELECT job_name, status FROM monitoring.pipeline_run WHERE id_cycle = (
                               SELECT id_cycle FROM monitoring.pipeline_run WHERE job_name = 'test_strava_topic'
                               ORDER BY id_run DESC LIMIT 1) ORDER BY id_run""").fetchall()
-    assert [r[0] for r in rows] == ["test_migrations", "rh_loader", "test_rh", "test_referentiels",
+    assert [r[0] for r in rows] == ["test_migrations", "rh_loader", "test_rh", "publication_referentiels",
+                                    "test_referentiels",
                                     "strava_topic", "test_strava_topic", "generator_history", "test_activites",
+                                    "saisie_activites", "test_saisie_activites",
                                     "metabase_provision", "test_metabase"]   # un seul conteneur sportdata-init
     assert {r[1] for r in rows} == {"success"}
 

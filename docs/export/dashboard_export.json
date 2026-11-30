@@ -248,7 +248,7 @@
       "key": "trajets",
       "title": "Contrôle des déclarations de trajet (moyens sportifs)",
       "display": "table",
-      "sql": "SELECT prenom, nom, moyen_deplacement, round(distance_km::numeric, 1) AS distance_km, seuil_km,\n       statut_trajet, nb_mois_trajet_conformes AS mois_conformes,\n       round((100 * taux_jours_trajet_moyen)::numeric) AS pct_jours_trajet, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie WHERE seuil_km IS NOT NULL ORDER BY distance_km DESC",
+      "sql": "SELECT id_salarie::text AS id_salarie, moyen_deplacement, round(distance_km::numeric, 1) AS distance_km, seuil_km,\n       statut_trajet, nb_mois_trajet_conformes AS mois_conformes,\n       round((100 * taux_jours_trajet_moyen)::numeric) AS pct_jours_trajet, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie WHERE seuil_km IS NOT NULL ORDER BY distance_km DESC",
       "visualization_settings": {},
       "position": {
         "col": 0,
@@ -283,7 +283,7 @@
       "key": "detail",
       "title": "Détail des avantages par salarié",
       "display": "table",
-      "sql": "SELECT prenom, nom, business_unit, sport_declare, nb_activites_12m AS activites_hors_trajets,\n       eligible_bien_etre,\n       jours_bien_etre, round(cout_bien_etre) AS cout_bien_etre, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie ORDER BY activites_hors_trajets DESC",
+      "sql": "SELECT id_salarie::text AS id_salarie, business_unit, sport_declare, nb_activites_12m AS activites_hors_trajets,\n       eligible_bien_etre,\n       jours_bien_etre, round(cout_bien_etre) AS cout_bien_etre, eligible_prime,\n       round(montant_prime) AS prime\nFROM gold.avantage_salarie ORDER BY activites_hors_trajets DESC",
       "visualization_settings": {},
       "position": {
         "col": 0,
@@ -293,5 +293,5 @@
       }
     }
   ],
-  "url": "http://localhost:3001/dashboard/48"
+  "url": "http://localhost:3001/dashboard/69"
 }

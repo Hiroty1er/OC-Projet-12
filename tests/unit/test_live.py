@@ -33,3 +33,45 @@ def test_inject_publishes_valid_live_events():
     assert len(events) == len(prod.events) == 3
     assert all(e["source"] == "live" and validate_event(e) == [] for e in prod.events)
     assert len({e["id_activite"] for e in prod.events}) == 3
+
+
+def test_run_continuous_publishes_until_stopped_with_bounded_pauses():
+    from sportdata.generator.live import run_continuous
+    prod, pauses, clock = Prod(), [], {"t": 0.0}
+
+    def sleep(s):
+        pauses.append(s)
+        clock["t"] += s
+
+    stop_after = 3
+    events = run_continuous(EMPLOYEES, prod, interval_min=60, interval_max=180, should_stop=lambda: len(prod.events) >= stop_after,
+                            rng=random.Random(4), now_fn=lambda: NOW, sleep=sleep)
+    assert len(events) == len(prod.events) == stop_after
+    assert all(e["source"] == "live" and validate_event(e) == [] for e in events)
+    assert not any(e["trajet_domicile_travail"] for e in events)
+    # la première activité part tout de suite, puis attente fractionnée (1 s) entre 60 et 180 s
+    assert all(p <= 1.0 for p in pauses)
+    assert 60 * (stop_after - 1) <= sum(pauses) <= 180 * (stop_after - 1)
+
+
+def test_run_continuous_stops_quickly_during_a_pause():
+    from sportdata.generator.live import run_continuous
+    prod, pauses = Prod(), []
+    flag = {"stop": False}
+
+    def sleep(s):
+        pauses.append(s)
+        if len(pauses) == 5:
+            flag["stop"] = True
+
+    events = run_continuous(EMPLOYEES, prod, interval_min=60, interval_max=180, should_stop=lambda: flag["stop"],
+                            rng=random.Random(5), now_fn=lambda: NOW, sleep=sleep)
+    assert len(events) == 1 and len(pauses) == 5
+
+
+def test_run_continuous_calls_hook_for_each_activity():
+    from sportdata.generator.live import run_continuous
+    seen = []
+    run_continuous(EMPLOYEES, Prod(), interval_min=1, interval_max=1, should_stop=lambda: len(seen) >= 2,
+                   rng=random.Random(6), now_fn=lambda: NOW, sleep=lambda s: None, on_event=seen.append)
+    assert len(seen) == 2

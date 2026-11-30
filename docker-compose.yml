@@ -134,15 +134,22 @@ services:
   # 1. au démarrage, TOUTE l'initialisation, chaque étape suivie de son test :
   #      migrations SQL -> test_migrations
   #      rh_loader -> test_rh -> test_referentiels -> strava_topic -> test_strava_topic
-  #      -> generator_history -> test_activites -> metabase_provision -> test_metabase
+  #      -> generator_history -> test_activites -> saisie_activites -> test_saisie_activites
+  #      -> metabase_provision -> test_metabase
   #    Arrêt au premier échec (visible et alerté dans Grafana) ; le conteneur devient
   #    « healthy » après un succès : Spark et le notifier ne démarrent qu'à ce moment.
   # 2. puis il reste actif et synchronise chaque nuit à SYNC_TIME (04:00) les fichiers
   #    Excel RH / Sport (rh_loader -> test_rh -> test_referentiels), en ajout seul et sans
-  #    doublon. Un échec nocturne n'arrête rien : la base garde son dernier état valide.
+  #    doublon, puis la saisie manuelle RH des activités et trajets (saisie_activites ->
+  #    test_saisie_activites, data/raw/saisie_activites_rh.xlsx : seules les lignes nouvelles,
+  #    modifiées ou supprimées sont publiées dans Redpanda).
+  #    Un échec nocturne n'arrête rien : la base garde son dernier état valide.
+  # 3. puis, chaque nuit et même si la synchronisation a échoué, il sauvegarde PostgreSQL
+  #    (sauvegarde -> test_sauvegarde : pg_dump des bases sport_source, dwh et metabase dans BACKUP_DIR).
   # Relances manuelles (sans arrêter le démon) :
   #   docker compose run --rm init --sync     synchronisation RH / Sport immédiate
   #   docker compose run --rm init --once     initialisation complète
+  #   docker compose run --rm init --backup   sauvegarde PostgreSQL immédiate
   # Logs : docker compose logs init
   init:
     <<: *app-build
@@ -165,9 +172,14 @@ services:
       SYNC_TIME: ${SYNC_TIME:-04:00}
       # mode API Strava : la simulation n'est pas générée si un client Strava est configuré
       STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:-}
+      # sauvegarde nocturne de PostgreSQL (pg_dump, rôle sd_backup en lecture seule)
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     volumes:
-      - ./data/raw:/data/raw:ro                      # fichiers RH sources (données, pas du code)
+      - ./data/raw:/data/raw:ro                      # fichiers RH sources et saisie RH des activités
       - ./docs/export:/app/metabase_export           # sortie : définition exportée du tableau de bord
+      - ${BACKUP_DIR:-./backups}:/backups            # sauvegardes PostgreSQL (à copier hors de la machine)
     # Metabase est démarré avec l'init mais pas attendu ici : l'étape metabase_provision
     # patiente elle-même (METABASE_WAIT_SECONDS), ce qui laisse les étapes précédentes avancer.
     depends_on:
@@ -301,6 +313,19 @@ services:
     command: ["--count", "3"]
     environment: *app-env
     restart: "no"
+
+  # Mode démo (visio) : une activité sportive tout de suite, puis une toutes les 1 à 3 min
+  # (Slack, Redpanda, Grafana, recalcul gold) jusqu'à l'arrêt :
+  #   docker compose --profile demo up -d demo      /      docker compose --profile demo stop demo
+  demo:
+    <<: *app-build
+    profiles: ["demo"]
+    entrypoint: ["python", "-m", "sportdata.generator.live"]
+    command: ["--continu", "--interval", "60", "--interval-max", "180"]
+    environment: *app-env
+    depends_on:
+      init: {condition: service_healthy}
+    restart: unless-stopped
 
   # Consentement Strava d'un salarié (mode API réelle) :
   #   docker compose run --rm strava-enroll <id_salarie>               URL à ouvrir par le salarié

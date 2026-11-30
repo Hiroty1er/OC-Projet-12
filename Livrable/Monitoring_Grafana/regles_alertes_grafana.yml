@@ -1,0 +1,173 @@
+# Alertes du pipeline. Chaque alerte renvoie vers le tableau de bord
+# « Diagnostic d'une exécution » (logs de l'étape + contrôles en échec).
+# Une alerte par test / étape en échec (labels test|job et id_run) ; elle
+# repasse à « Normal » dès que la dernière exécution de ce test réussit.
+# « Synchronisation RH absente » n'est qu'un avertissement (information non bloquante).
+# Seules les exécutions des dernières 24 h comptent : l'échec d'un job qui ne tourne
+# plus (live ponctuel, job renommé) n'alerte pas indéfiniment.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pipeline
+    folder: Sport Data Solution
+    interval: 1m
+    rules:
+      - uid: sportdata-test-failed
+        title: Test du pipeline en échec
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "Test {{ $labels.test }} en échec (exécution {{ $labels.id_run }}, cycle {{ $labels.id_cycle }})"
+          description: "{{ $labels.erreur }}"
+          diagnostic: "http://localhost:3000/d/sportdata-diagnostic?var-id_run={{ $labels.id_run }}"
+        labels: {severity: critical, type: test}
+        data:
+          - refId: A
+            datasourceUid: dwh-monitoring
+            relativeTimeRange: {from: 86400, to: 0}
+            model:
+              refId: A
+              rawQuery: true
+              editorMode: code
+              format: table
+              rawSql: >-
+                SELECT job_name AS test, id_run::text AS id_run, coalesce(id_cycle, '-') AS id_cycle,
+                left(coalesce(error_message, ''), 250) AS erreur, 1::float AS echec
+                FROM (SELECT DISTINCT ON (job_name) job_name, id_run, id_cycle, status, error_message
+                      FROM monitoring.pipeline_run WHERE job_name LIKE 'test\_%' AND started_at >= now() - interval '24 hours' ORDER BY job_name, id_run DESC) dernier
+                WHERE status = 'failed'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: sportdata-job-failed
+        title: Étape de traitement en échec
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "Étape {{ $labels.job }} en échec (exécution {{ $labels.id_run }})"
+          description: "{{ $labels.erreur }}"
+          diagnostic: "http://localhost:3000/d/sportdata-diagnostic?var-id_run={{ $labels.id_run }}"
+        labels: {severity: critical, type: traitement}
+        data:
+          - refId: A
+            datasourceUid: dwh-monitoring
+            relativeTimeRange: {from: 86400, to: 0}
+            model:
+              refId: A
+              rawQuery: true
+              editorMode: code
+              format: table
+              rawSql: >-
+                SELECT job_name AS job, id_run::text AS id_run, left(coalesce(error_message, ''), 250) AS erreur,
+                1::float AS echec
+                FROM (SELECT DISTINCT ON (job_name) job_name, id_run, status, error_message
+                      FROM monitoring.pipeline_run WHERE job_name NOT LIKE 'test\_%' AND started_at >= now() - interval '24 hours' ORDER BY job_name, id_run DESC) dernier
+                WHERE status = 'failed'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - uid: sportdata-gold-stale
+        title: Couche gold non publiée depuis 2 heures
+        condition: C
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: "Aucune publication réussie de la couche gold (gold_publication) depuis plus de 2 h : voir les derniers cycles"
+          diagnostic: "http://localhost:3000/d/sportdata-pipeline"
+        labels: {severity: warning}
+        data:
+          - refId: A
+            datasourceUid: dwh-monitoring
+            relativeTimeRange: {from: 86400, to: 0}
+            model:
+              refId: A
+              rawQuery: true
+              editorMode: code
+              format: table
+              rawSql: SELECT EXTRACT(EPOCH FROM now() - max(ended_at))::float / 60 AS minutes FROM monitoring.pipeline_run WHERE job_name = 'gold_publication' AND status = 'success'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [120]}
+      - uid: sportdata-rh-sync-stale
+        title: Synchronisation RH absente
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: OK
+        annotations:
+          summary: "Information (non bloquant) : la synchronisation nocturne des fichiers RH / Sport n'a pas tourné depuis plus de 26 h. Le pipeline continue avec les dernières données chargées ; vérifier que le conteneur sportdata-init est démarré."
+          diagnostic: "http://localhost:3000/d/sportdata-pipeline"
+        labels: {severity: warning, type: information}
+        data:
+          - refId: A
+            datasourceUid: dwh-monitoring
+            relativeTimeRange: {from: 86400, to: 0}
+            model:
+              refId: A
+              rawQuery: true
+              editorMode: code
+              format: table
+              rawSql: SELECT EXTRACT(EPOCH FROM now() - max(ended_at))::float / 3600 AS heures FROM monitoring.pipeline_run WHERE job_name = 'rh_loader' AND ended_at IS NOT NULL
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [26]}
+      - uid: sportdata-backup-stale
+        title: Sauvegarde PostgreSQL absente
+        condition: C
+        for: 10m
+        noDataState: Alerting
+        execErrState: Alerting
+        annotations:
+          summary: "Aucune sauvegarde PostgreSQL vérifiée depuis plus de 26 h : en cas de perte de la base, les paramètres, l'historique RH, les consentements Strava et l'historique des KPI seraient irrécupérables."
+          description: "Relancer : docker compose run --rm init --backup, puis consulter les logs des étapes sauvegarde / test_sauvegarde."
+          diagnostic: "http://localhost:3000/d/sportdata-diagnostic"
+        labels: {severity: critical}
+        data:
+          - refId: A
+            datasourceUid: dwh-monitoring
+            relativeTimeRange: {from: 86400, to: 0}
+            model:
+              refId: A
+              rawQuery: true
+              editorMode: code
+              format: table
+              rawSql: SELECT coalesce(EXTRACT(EPOCH FROM now() - max(ended_at))::float / 3600, 1e6) AS heures FROM monitoring.pipeline_run WHERE job_name = 'test_sauvegarde' AND status = 'success'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [26]}
+
+# Règles retirées : Grafana conserve une règle provisionnée simplement supprimée du fichier.
+# « Contrôle qualité en échec » (scan Soda périodique) est remplacée par « Test du pipeline en échec ».
+deleteRules:
+  - orgId: 1
+    uid: sportdata-dq-fail

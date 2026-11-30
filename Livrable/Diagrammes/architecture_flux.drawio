@@ -1,0 +1,240 @@
+<mxfile host="Electron">
+  <diagram id="flux" name="Flux de données">
+    <mxGraphModel dx="1592" dy="811" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1720" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c11" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=18;fontStyle=1;align=left;verticalAlign=top;" value="Sport Data Solution – POC Avantages sportifs : diagramme de flux de données" vertex="1">
+          <mxGeometry height="30" width="1200" x="20" y="10" as="geometry" />
+        </mxCell>
+        <mxCell id="c12" parent="1" style="swimlane;startSize=26;rounded=1;fillColor=#eeeeee;fontStyle=1;fontSize=13;opacity=60;" value="1. Sources &amp; génération" vertex="1">
+          <mxGeometry height="620" width="300" x="20" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="c19" parent="c12" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="sportdata-init (Python, reste actif)&lt;br&gt;chaque étape → son test :&lt;br&gt;migrations SQL → test_migrations&lt;br&gt;rh_loader → test_rh&lt;br&gt;publication_referentiels → test_referentiels&lt;br&gt;strava_topic → test_strava_topic&lt;br&gt;historique → test_activites&lt;br&gt;saisie_activites → test_saisie_activites&lt;br&gt;metabase_provision → test_metabase&lt;br&gt;chaque nuit 4 h : synchro RH (append)&lt;br&gt;puis sauvegarde → test_sauvegarde" vertex="1">
+          <mxGeometry height="184" width="260" x="20" y="314" as="geometry" />
+        </mxCell>
+        <mxCell id="c21" parent="c12" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="API BAN + OSRM&lt;br&gt;[interchangeable&lt;br&gt;Google Maps]" vertex="1">
+          <mxGeometry height="70" width="130" x="150" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c47" edge="1" parent="c12" source="c19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.8;exitY=1;entryX=0.5;entryY=0;" target="c21" value="distance">
+          <mxGeometry relative="1" x="0.0476" y="-5" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c20" parent="c12" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="Fichiers RH &amp;amp; Sport&lt;br&gt;+ saisie RH activités&lt;br&gt;et trajets (.xlsx)" vertex="1">
+          <mxGeometry height="70" width="120" x="20" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c46" edge="1" parent="c12" source="c20" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.2;entryY=1;" target="c19" value="lecture">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c18" parent="c12" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="PostgreSQL – sport_source&lt;br&gt;RH + historique (append), paramètres,&lt;br&gt;notifications, consentements Strava" vertex="1">
+          <mxGeometry height="100" width="220" x="40" y="170" as="geometry" />
+        </mxCell>
+        <mxCell id="c48" edge="1" parent="c12" source="c19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c18" value="migrations,&lt;br&gt;RH (append)">
+          <mxGeometry relative="1" x="-0.2" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c13" parent="1" style="swimlane;startSize=26;rounded=1;fillColor=#f8cecc;fontStyle=1;fontSize=13;opacity=60;" value="2. Événements Strava &amp; streaming" vertex="1">
+          <mxGeometry height="620" width="460" x="340" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="c23" parent="c13" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="API Strava&lt;br&gt;(OAuth, consentement&lt;br&gt;de chaque salarié)" vertex="1">
+          <mxGeometry height="64" width="170" x="30" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="c27" parent="c13" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" value="Redpanda Console&lt;br&gt;(topics, lag)" vertex="1">
+          <mxGeometry height="50" width="180" x="260" y="297" as="geometry" />
+        </mxCell>
+        <mxCell id="c14" parent="1" style="swimlane;startSize=26;rounded=1;fillColor=#fff2cc;fontStyle=1;fontSize=13;opacity=60;" value="3. Lakehouse (Spark + Delta Lake sur MinIO)" vertex="1">
+          <mxGeometry height="620" width="620" x="820" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="c29" parent="c14" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="Delta bronze&lt;br&gt;(événements Strava bruts)" vertex="1">
+          <mxGeometry height="80" width="170" x="280" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c30" parent="c14" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="Delta silver&lt;br&gt;(activités + trajets,&lt;br&gt;MERGE sans doublon)" vertex="1">
+          <mxGeometry height="80" width="170" x="280" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="c55" edge="1" parent="c14" source="c29" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c30" value="merge">
+          <mxGeometry relative="1" x="-0.1111" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c15" parent="1" style="swimlane;startSize=26;rounded=1;fillColor=#d0cee2;fontStyle=1;fontSize=13;opacity=60;" value="4. Restitution" vertex="1">
+          <mxGeometry height="620" width="250" x="1460" y="50" as="geometry" />
+        </mxCell>
+        <mxCell id="c16" parent="1" style="swimlane;startSize=26;rounded=1;fillColor=#e6d0de;fontStyle=1;fontSize=13;opacity=60;" value="5. Qualité &amp; monitoring (transverse)" vertex="1">
+          <mxGeometry height="190" width="1690" x="20" y="690" as="geometry" />
+        </mxCell>
+        <mxCell id="c17" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Générateur « Strava-like » (Python)&lt;br&gt;activités sportives + trajets&lt;br&gt;domicile-travail : 12 mois (init)&lt;br&gt;+ injection live (service live)" vertex="1">
+          <mxGeometry height="80" width="220" x="60" y="90" as="geometry" />
+        </mxCell>
+        <mxCell id="c22" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="strava-collector (Python)&lt;br&gt;mode production : actif si&lt;br&gt;STRAVA_CLIENT_ID (.env)" vertex="1">
+          <mxGeometry height="70" width="170" x="370" y="225" as="geometry" />
+        </mxCell>
+        <mxCell id="c24" parent="1" style="shape=cylinder3;direction=south;whiteSpace=wrap;html=1;boundedLbl=1;size=14;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" value="Redpanda&lt;br&gt;topic strava.activites&lt;br&gt;(rétention illimitée,&lt;br&gt;write.caching=false)" vertex="1">
+          <mxGeometry height="74" width="180" x="600" y="225" as="geometry" />
+        </mxCell>
+        <mxCell id="c25" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="slack-notifier (Python)&lt;br&gt;consumer group" vertex="1">
+          <mxGeometry height="60" width="180" x="600" y="95" as="geometry" />
+        </mxCell>
+        <mxCell id="c26" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="Slack&lt;br&gt;#sport-challenge" vertex="1">
+          <mxGeometry height="60" width="170" x="370" y="95" as="geometry" />
+        </mxCell>
+        <mxCell id="c28" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" value="Spark Structured Streaming&lt;br&gt;stream_bronze.py" vertex="1">
+          <mxGeometry height="60" width="200" x="850" y="215" as="geometry" />
+        </mxCell>
+        <mxCell id="c31" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;" value="Spark – pipeline.py (gold)&lt;br&gt;recalcul auto si source ou&lt;br&gt;paramètre change :&lt;br&gt;test_silver (Soda) → calcul&lt;br&gt;(règle 50 % jours ouvrés)&lt;br&gt;→ test_gold_calcul → staging&lt;br&gt;→ test_gold_staging (Soda)&lt;br&gt;→ bascule → test_gold_publie" vertex="1">
+          <mxGeometry height="146" width="185" x="1095" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="c32" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="Delta gold&lt;br&gt;avantages, trajet_mensuel,&lt;br&gt;KPI (time travel)" vertex="1">
+          <mxGeometry height="90" width="145" x="1290" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="c33" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="MinIO referentiels/&lt;br&gt;entreprise (ID salarié,&lt;br&gt;sans nom + distances)" vertex="1">
+          <mxGeometry height="90" width="180" x="850" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c34" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" value="MinIO referentiels/&lt;br&gt;sportif" vertex="1">
+          <mxGeometry height="90" width="170" x="1100" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c35" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="Paramètres (taux,&lt;br&gt;seuils) modifiables&lt;br&gt;→ recalcul historique" vertex="1">
+          <mxGeometry height="70" width="135" x="1295" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c36" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="PostgreSQL – dwh.gold&lt;br&gt;bascule atomique depuis&lt;br&gt;gold_staging (1 transaction),&lt;br&gt;pseudonymisé : ID salarié" vertex="1">
+          <mxGeometry height="100" width="210" x="1480" y="350" as="geometry" />
+        </mxCell>
+        <mxCell id="c37" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d0cee2;strokeColor=#56517e;fontSize=11;" value="Metabase&lt;br&gt;Tableau de bord KPI&lt;br&gt;(provisionné par sportdata-init)" vertex="1">
+          <mxGeometry height="70" width="200" x="1485" y="530" as="geometry" />
+        </mxCell>
+        <mxCell id="c38" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" value="Adminer&lt;br&gt;administration PostgreSQL&lt;br&gt;(sport_source, dwh)" vertex="1">
+          <mxGeometry height="60" width="200" x="1485" y="95" as="geometry" />
+        </mxCell>
+        <mxCell id="c39" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=12;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="PostgreSQL – dwh.monitoring&lt;br&gt;pipeline_run (étapes, tests),&lt;br&gt;dq_result, run_log (logs)" vertex="1">
+          <mxGeometry height="100" width="230" x="640" y="750" as="geometry" />
+        </mxCell>
+        <mxCell id="c40" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;fontSize=11;" value="&lt;b&gt;Soda Core – contrôles qualité ✔&lt;/b&gt;&lt;br&gt;test_rh (rh.yml)&lt;br&gt;test_silver (sport.yml)&lt;br&gt;test_gold_staging (gold.yml)&lt;br&gt;test_gold_publie (gold.yml)&lt;br&gt;+ contrôles métier" vertex="1">
+          <mxGeometry height="102" width="200" x="320" y="752" as="geometry" />
+        </mxCell>
+        <mxCell id="c41" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6d0de;strokeColor=#996185;fontSize=11;" value="Grafana&lt;br&gt;étapes et tests, volumétrie,&lt;br&gt;qualité, diagnostic (logs)" vertex="1">
+          <mxGeometry height="70" width="210" x="1000" y="765" as="geometry" />
+        </mxCell>
+        <mxCell id="c42" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e6d0de;strokeColor=#996185;fontSize=11;" value="Alerting Grafana&lt;br&gt;test ou étape en échec,&lt;br&gt;retard, sauvegarde absente&lt;br&gt;→ lien vers les logs" vertex="1">
+          <mxGeometry height="70" width="190" x="1300" y="765" as="geometry" />
+        </mxCell>
+        <mxCell id="c43" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=10;align=left;verticalAlign=top;" value="Chaque étape et chaque test (init, streaming, gold, notifier) écrit son run : statut, durée, volumes et logs. Arrêt du cycle au premier échec.&lt;br&gt;&lt;br&gt;✔ Soda (badge vert) : donnée contrôlée par Soda Core ; un contrôle en fail arrête le cycle." vertex="1">
+          <mxGeometry height="105" width="240" x="60" y="770" as="geometry" />
+        </mxCell>
+        <mxCell id="c44" edge="1" parent="1" source="c18" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;" target="c17" value="salariés,&lt;br&gt;distances">
+          <mxGeometry relative="1" x="-0.2" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c45" edge="1" parent="1" source="c17" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;" target="c24" value="publie (JSON)">
+          <mxGeometry relative="1" x="0.2688" as="geometry">
+            <Array as="points">
+              <mxPoint x="310" y="130" />
+              <mxPoint x="310" y="200" />
+              <mxPoint x="650" y="200" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c49" edge="1" parent="1" source="c23" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c22" value="activités&lt;br&gt;(commute)">
+          <mxGeometry relative="1" x="-0.1111" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c50" edge="1" parent="1" source="c22" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c24" value="publie&lt;br&gt;(JSON)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c51" edge="1" parent="1" source="c24" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c25" value="lit le topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c52" edge="1" parent="1" source="c25" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c26" value="envoi">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c53" edge="1" parent="1" source="c24" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c28" value="lit le topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c54" edge="1" parent="1" source="c28" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0;entryY=0.5;" target="c29" value="écrit (append)">
+          <mxGeometry relative="1" x="-0.3878" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c56" edge="1" parent="1" source="c30" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c31" value="lit">
+          <mxGeometry relative="1" x="0.0588" as="geometry">
+            <mxPoint x="1" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c57" edge="1" parent="1" source="c19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.33;entryX=0;entryY=0.5;" target="c33" value="Parquet">
+          <mxGeometry relative="1" x="-0.1549" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="300" y="420" />
+              <mxPoint x="730" y="420" />
+              <mxPoint x="730" y="565" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c58" edge="1" parent="1" source="c19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.83;entryX=0.5;entryY=1;" target="c34" value="Parquet">
+          <mxGeometry relative="1" x="-0.0875" as="geometry">
+            <Array as="points">
+              <mxPoint x="440" y="494.5" />
+              <mxPoint x="440" y="650" />
+              <mxPoint x="1185" y="650" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c59" edge="1" parent="1" source="c33" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0;entryY=0.5;" target="c31" value="récupère le&lt;br&gt;référentiel entreprise">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c60" edge="1" parent="1" source="c34" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" target="c31" value="référentiel&lt;br&gt;sportif">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c61" edge="1" parent="1" source="c35" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;exitX=0.5;exitY=0;entryX=1;entryY=0.85;" target="c31" value="lu à chaque run">
+          <mxGeometry relative="1" x="-0.0698" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="c62" edge="1" parent="1" source="c31" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.25;entryX=0.5;entryY=1;" target="c32" value="écrit">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c63" edge="1" parent="1" source="c31" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.6;entryX=0;entryY=0.6;" target="c36" value="JDBC">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c64" edge="1" parent="1" source="c36" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c37" value="SQL lecture seule">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c65" edge="1" parent="1" source="c38" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;" target="c36" value="administration">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c66" edge="1" parent="1" source="c24" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;" target="c27" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c67" edge="1" parent="1" source="c40" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c39" value="dq_result + logs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c68" edge="1" parent="1" source="c39" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c41" value="SQL">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="c69" edge="1" parent="1" source="c41" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;" target="c42" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="soda_rh" parent="1" style="rounded=1;arcSize=40;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;fontStyle=1;fontSize=10;" value="✔ Soda test_rh&lt;br&gt;rh.yml" vertex="1">
+          <mxGeometry height="34" width="118" x="200" y="323" as="geometry" />
+        </mxCell>
+        <mxCell id="soda_silver" parent="1" style="rounded=1;arcSize=40;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;fontStyle=1;fontSize=10;" value="✔ Soda test_silver&lt;br&gt;sport.yml" vertex="1">
+          <mxGeometry height="34" width="118" x="1060" y="272" as="geometry" />
+        </mxCell>
+        <mxCell id="soda_gold" parent="1" style="rounded=1;arcSize=40;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;fontStyle=1;fontSize=10;" value="✔ Soda&lt;br&gt;test_gold_publie&lt;br&gt;gold.yml" vertex="1">
+          <mxGeometry height="46" width="112" x="1594" y="318" as="geometry" />
+        </mxCell>
+        <mxCell id="saisie_pub" edge="1" parent="1" source="c19" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.6;exitDx=0;exitDy=0;" target="c24" value="saisie RH&lt;br&gt;(JSON)">
+          <mxGeometry relative="1" x="-0.35" as="geometry">
+            <Array as="points"><mxPoint x="575" y="468" /><mxPoint x="575" y="284" /></Array>
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="backup" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;" value="Sauvegardes PostgreSQL&lt;br&gt;pg_dump nocturne (3 bases)&lt;br&gt;→ test_sauvegarde&lt;br&gt;BACKUP_DIR, copie hors site" vertex="1">
+          <mxGeometry height="100" width="190" x="1515" y="752" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

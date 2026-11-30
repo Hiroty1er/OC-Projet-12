@@ -1,3 +1,5 @@
+# ATTENTION : générateur initial uniquement. Depuis le 19/11/2026, docs/*.drawio est retouché à la main
+# dans draw.io (mise en page) et fait foi : relancer ce script écraserait cette mise en page.
 import sys
 from xml.sax.saxutils import escape as _e
 def escape(s): return _e(s.replace("\n","<br>"), {"\"":"&quot;"})
@@ -57,7 +59,7 @@ adm = box("Adminer\nadministration PostgreSQL\n(sport_source, dwh)",1485,95,"ext
 
 mon = db("PostgreSQL – dwh.monitoring\npipeline_run (étapes, tests),\ndq_result, run_log (logs)",640,750,"pg",230,100)
 soda= box("Tests du pipeline après\nchaque étape : Soda Core\n+ contrôles métier",320,765,"py",200,64)
-gra = box("Grafana\nétapes et tests, volumétrie,\nfraîcheur, diagnostic (logs)",1000,765,"mon",210,70)
+gra = box("Grafana\nétapes et tests, volumétrie,\nqualité, diagnostic (logs)",1000,765,"mon",210,70)
 al  = box("Alerting Grafana\ntest ou étape en échec,\nretard → lien vers les logs",1300,765,"mon",190,70)
 text("Chaque étape et chaque test (init, streaming, gold, notifier) écrit son run : statut, durée, volumes et logs. Arrêt du cycle au premier échec.",60,770,240,90,10)
 

@@ -65,5 +65,16 @@ def test_strava_volumetry_by_source_type_and_commute(sample):
     assert sample.strava_volumetry(msgs) == [("live", "Tennis", False, 1), ("simulation", "Vélo", True, 3)]
 
 
+def test_deletion_events_do_not_break_the_export(sample):
+    # une annulation (op d : saisie RH supprimée, activité retirée) n'a ni type ni date
+    deletion = {"offset": 99, "value": {"op": "d", "id_salarie": 12497, "type": None, "date_debut": None,
+                                        "trajet_domicile_travail": False, "source": "live"}}
+    activity = {"offset": 1, "value": {"op": "c", "id_salarie": 12497, "type": "Vélo", "source": "live",
+                                       "date_debut": "2026-03-01T08:00:00+01:00", "trajet_domicile_travail": False}}
+    assert [m["offset"] for m in sample.filter_strava_messages([activity, deletion], {12497})] == [1]
+    assert sample.strava_volumetry([activity, deletion]) == [("live", "(suppression)", False, 1),
+                                                            ("live", "Vélo", False, 1)]
+
+
 def test_slug_for_metabase_question_files(sample):
     assert sample.slug("Coût total des avantages (€)") == "Cout_total_des_avantages"

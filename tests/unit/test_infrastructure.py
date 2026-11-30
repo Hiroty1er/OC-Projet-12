@@ -167,6 +167,52 @@ def test_dwh_migration_adds_commute_gold_tables():
     assert re.search(r"GRANT SELECT ON gold\.trajet_mensuel TO bi_reader", sql)
 
 
+def test_dwh_migration_adds_gold_staging_for_atomic_publication():
+    sql = _migrations("dwh")
+    assert "CREATE SCHEMA IF NOT EXISTS gold_staging" in sql
+    for table in ("avantage_salarie", "kpi_global", "activite_mensuelle", "trajet_mensuel"):
+        assert f"CREATE TABLE IF NOT EXISTS gold_staging.{table} (LIKE gold.{table})" in sql, table
+    assert "GRANT USAGE ON SCHEMA gold_staging TO spark_etl" in sql
+    # le staging n'est jamais lisible par Metabase
+    assert not re.search(r"gold_staging[^;]*TO[^;]*bi_reader", sql)
+
+
+def test_init_backs_up_postgres_to_a_host_directory(services):
+    init = services["init"]
+    assert any(v.endswith(":/backups") for v in init["volumes"])
+    for var in ("BACKUP_PASSWORD", "BACKUP_DIR", "BACKUP_RETENTION_DAYS"):
+        assert var in init["environment"], var
+    # pg_dump / pg_restore (client >= serveur PostgreSQL 16) dans l'image du pipeline
+    dockerfile = (ROOT / "docker/app/Dockerfile").read_text()
+    server = re.search(r"FROM postgres:(\d+)", (ROOT / "docker/postgres/Dockerfile").read_text()).group(1)
+    # client de la MÊME version majeure que le serveur : sinon pg_restore du serveur ne lit pas les dumps
+    assert f"postgresql-client-{server}" in dockerfile
+
+
+def test_backups_are_neither_versioned_nor_copied_into_images():
+    if not (ROOT / ".gitignore").exists():
+        pytest.skip("fichiers .gitignore / .dockerignore absents de l'image")
+    assert "backups/" in (ROOT / ".dockerignore").read_text() and "backups/*" in (ROOT / ".gitignore").read_text()
+
+
+def test_env_example_no_longer_advises_destroying_volumes_to_change_passwords():
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "ALTER ROLE" in example
+    assert "impose « docker compose down -v »" not in example
+
+
+def test_gold_tables_are_pseudonymised():
+    sql = _migrations("dwh")
+    for schema in ("gold", "gold_staging"):
+        for table in ("avantage_salarie", "trajet_mensuel"):
+            assert re.search(rf"ALTER TABLE {schema}\.{table}\s+DROP COLUMN IF EXISTS nom,\s+DROP COLUMN IF EXISTS prenom", sql), \
+                (schema, table)
+    # installation neuve : aucune colonne nominative dans les tables gold
+    for path in ("docker/postgres/init/sql/dwh.sql", "docker/postgres/migrations/dwh/002_gold_trajets.sql"):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert not re.search(r"^\s+(nom|prenom)\s+TEXT", text, re.M), path
+
+
 # ------------------------------------------------------- administration PostgreSQL
 def test_adminer_administers_postgres_locally(services):
     adm = services["adminer"]

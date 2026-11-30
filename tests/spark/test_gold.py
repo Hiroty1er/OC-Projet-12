@@ -78,3 +78,13 @@ def test_seuil_de_jours_parametrable(spark, salaries, activites):
     r = {x["id_salarie"]: x for x in compute_avantage_salarie(salaries, activites, params, REF, "v3").collect()}
     assert r[3]["nb_mois_trajet_conformes"] == 0 and r[3]["montant_prime"] == 0 and r[3]["eligible_prime"] is False
     assert r[1]["nb_mois_trajet_conformes"] == 12
+
+
+def test_gold_is_pseudonymised(spark, salaries, activites):
+    # RGPD : la couche gold (et donc Metabase) n'identifie les salariés que par leur ID
+    from spark_jobs.gold_avantages import GOLD_TABLES
+    av = compute_avantage_salarie(salaries, activites, PARAMS, REF, "v1")
+    tr = compute_trajet_mensuel(salaries, activites, PARAMS, REF)
+    for cols in [av.columns, tr.columns] + list(GOLD_TABLES.values()):
+        assert not {"nom", "prenom"} & set(cols)
+    assert "id_salarie" in av.columns and "id_salarie" in tr.columns

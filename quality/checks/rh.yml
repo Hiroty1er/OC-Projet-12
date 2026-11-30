@@ -74,3 +74,11 @@ checks for validation_trajet:
           WHERE score_geocodage IS NOT NULL ORDER BY id_salarie, date_calcul DESC) t
         WHERE score_geocodage < 0.6
       warn: when > 0
+  - distances_a_vol_d_oiseau:
+      name: Distances calculées à vol d'oiseau (repli, fournisseur d'itinéraire indisponible) à recalculer
+      distances_a_vol_d_oiseau query: |
+        SELECT count(*) FROM (
+          SELECT DISTINCT ON (id_salarie) provider FROM rh.validation_trajet
+          ORDER BY id_salarie, date_calcul DESC, id_validation DESC) t
+        WHERE provider = 'haversine'
+      warn: when > 0

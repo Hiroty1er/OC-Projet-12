@@ -30,7 +30,10 @@ CHECKS_DIR = Path(os.environ.get("QUALITY_CHECKS_DIR",
                                  Path(__file__).resolve().parents[3] / "quality" / "checks"))
 
 # jeu de règles -> (base, schéma). « sport » : activités Strava de la couche silver (Delta, Spark)
-DATASETS = {"rh": ("sport_source", "rh"), "sport": ("lakehouse", "silver"), "gold": ("dwh", "gold")}
+DATASETS = {"rh": ("sport_source", "rh"), "sport": ("lakehouse", "silver"), "gold": ("dwh", "gold"),
+            # couche gold calculée, contrôlée AVANT sa bascule dans gold (mêmes règles que gold.yml)
+            "gold_staging": ("dwh", "gold_staging")}
+RULE_FILES = {"gold_staging": "gold"}         # jeu -> fichier de règles, s'il diffère
 POSTGRES_DATASETS = ("gold", "rh")
 
 ScanResult = Tuple[dict, str, bool]          # (résultats Soda, logs texte, erreurs d'exécution ?)
@@ -43,7 +46,7 @@ REAL_SOURCE_ONLY = {"sport": ("sport_fraicheur.yml",)}
 def sodacl_files(dataset: str, environ: Optional[Dict[str, str]] = None) -> List[Path]:
     """Fichiers SodaCL d'un jeu : <jeu>.yml, plus les règles « source réelle » hors simulation."""
     environ = os.environ if environ is None else environ
-    files = [CHECKS_DIR / f"{dataset}.yml"]
+    files = [CHECKS_DIR / f"{RULE_FILES.get(dataset, dataset)}.yml"]
     if environ.get("STRAVA_CLIENT_ID", "").strip():
         files += [CHECKS_DIR / name for name in REAL_SOURCE_ONLY.get(dataset, ())]
     return files

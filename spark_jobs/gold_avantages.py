@@ -12,7 +12,9 @@ silver, les référentiels (MinIO) et les paramètres en vigueur (PostgreSQL).
 L'orchestrateur (spark_jobs/pipeline.py) relance automatiquement le calcul dès
 qu'un paramètre, la couche silver ou les référentiels RH changent : tout
 l'historique des indicateurs est recalculé. Le résultat est contrôlé
-(`check_gold`) AVANT d'être publié ; chaque publication ajoute une ligne à
+(`check_gold`), écrit dans dwh.gold_staging et contrôlé par Soda, puis basculé
+dans dwh.gold en une seule transaction (jamais de table vide ou partielle côté
+Metabase) ; chaque publication ajoute une ligne à
 gold.kpi_historique (avec la version des paramètres) et les versions
 précédentes des tables Delta restent consultables (time travel).
 """
@@ -25,8 +27,9 @@ from datetime import date, timedelta
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+# Couche gold pseudonymisée : les salariés n'y sont identifiés que par id_salarie (RGPD, minimisation)
 AVANTAGE_COLUMNS = [
-    "id_salarie", "nom", "prenom", "business_unit", "type_contrat", "moyen_deplacement", "sport_declare",
+    "id_salarie", "business_unit", "type_contrat", "moyen_deplacement", "sport_declare",
     "salaire_brut", "distance_km", "seuil_km", "statut_trajet", "eligible_prime", "montant_prime",
     "nb_activites_12m", "eligible_bien_etre", "jours_bien_etre", "cout_bien_etre", "params_version", "computed_at",
     "nb_mois_trajet_conformes", "taux_jours_trajet_moyen",
@@ -36,10 +39,13 @@ KPI_COLUMNS = [
     "nb_anomalies_trajet", "nb_eligibles_bien_etre", "jours_bien_etre", "cout_bien_etre", "cout_total",
     "masse_salariale", "params_version", "periode_debut", "periode_fin", "computed_at", "nb_trajets_12m",
 ]
-TRAJET_COLUMNS = ["id_salarie", "nom", "prenom", "business_unit", "moyen_deplacement", "mois", "jours_ouvres",
+TRAJET_COLUMNS = ["id_salarie", "business_unit", "moyen_deplacement", "mois", "jours_ouvres",
                   "jours_trajet", "taux_jours_trajet", "conforme", "computed_at"]
 MENSUEL_COLUMNS = ["mois", "business_unit", "sport", "nb_activites", "nb_salaries", "distance_km", "duree_h",
                    "computed_at"]
+# tables de dwh.gold remplacées à chaque publication (kpi_historique : ajout)
+GOLD_TABLES = {"avantage_salarie": AVANTAGE_COLUMNS, "kpi_global": KPI_COLUMNS,
+               "activite_mensuelle": MENSUEL_COLUMNS, "trajet_mensuel": TRAJET_COLUMNS}
 
 
 def period_start(reference_date: date) -> date:
@@ -84,7 +90,7 @@ def compute_trajet_mensuel(salaries: DataFrame, activites: DataFrame, params: di
     jours_trajet = (_trajets(activites).select("id_salarie", F.to_date("date_debut").alias("jour")).distinct()
                     .join(cal, "jour")
                     .groupBy("id_salarie", "mois").agg(F.count("*").cast("int").alias("jours_trajet")))
-    sportifs = salaries.where(F.col("est_sportif")).select("id_salarie", "nom", "prenom", "business_unit",
+    sportifs = salaries.where(F.col("est_sportif")).select("id_salarie", "business_unit",
                                                           "moyen_deplacement")
     return (sportifs.crossJoin(jours_ouvres)
             .join(jours_trajet, ["id_salarie", "mois"], "left")
@@ -240,6 +246,7 @@ class GoldResult:
         self.params, self.version, self.reference_date = params, version, reference_date
         self.salaries, self.avantages, self.kpi, self.mensuel = salaries, avantages, kpi, mensuel
         self.n_silver, self.trajets = n_silver, trajets
+        self.staged = None          # lignes écrites dans gold_staging (étape gold_staging)
 
     def unpersist(self) -> None:
         for df in (self.salaries, self.avantages, self.kpi, self.mensuel, self.trajets):
@@ -278,22 +285,72 @@ def _write_jdbc(df: DataFrame, table: str, mode: str) -> None:
      .mode(mode).save())
 
 
-def publish(spark, result: GoldResult) -> dict:
-    """Étape gold_publication : Delta (MinIO) + dwh.gold (PostgreSQL), historique des KPI."""
-    from spark_jobs.common import BRONZE_PATH, GOLD_PATH, record_volumes
-    for name, df in (("avantage_salarie", result.avantages), ("kpi_global", result.kpi),
-                     ("activite_mensuelle", result.mensuel), ("trajet_mensuel", result.trajets)):
-        df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(f"{GOLD_PATH}/{name}")
-        _write_jdbc(df, f"gold.{name}", "overwrite")
-    # mergeSchema : l'historique accepte les nouvelles colonnes (ex. nb_trajets_12m)
-    result.kpi.write.format("delta").mode("append").option("mergeSchema", "true").save(f"{GOLD_PATH}/kpi_historique")
-    _write_jdbc(result.kpi, "gold.kpi_historique", "append")
+def _frames(result: GoldResult) -> dict:
+    return {"avantage_salarie": result.avantages, "kpi_global": result.kpi,
+            "activite_mensuelle": result.mensuel, "trajet_mensuel": result.trajets}
 
-    n_gold = result.avantages.count()
+
+def stage(result: GoldResult) -> dict:
+    """Étape gold_staging : écrit la couche gold calculée dans dwh.gold_staging (invisible de Metabase).
+    Renvoie le nombre de lignes attendu par table, revérifié au moment de la bascule."""
+    counts = {}
+    for name, df in _frames(result).items():
+        _write_jdbc(df.select(GOLD_TABLES[name]), f"gold_staging.{name}", "overwrite")
+        counts[name] = df.count()
+    result.staged = counts
+    return counts
+
+
+def swap_gold(conn, expected: dict) -> None:
+    """Bascule gold_staging -> gold en UNE transaction : tout ou rien.
+
+    DELETE (et non TRUNCATE) : les lecteurs (Metabase) continuent de lire l'ancienne version
+    sans être bloqués jusqu'au COMMIT. Un staging incomplet (écriture JDBC interrompue)
+    n'est jamais publié. kpi_historique reçoit la ligne de KPI dans la même transaction."""
+    from sportdata.pipeline import ValidationFailed
+    with conn.transaction():
+        conn.execute("SET LOCAL lock_timeout = '60s'")
+        for table, n in expected.items():
+            got = conn.execute(f"SELECT count(*) FROM gold_staging.{table}").fetchone()[0]
+            if got != n:
+                raise ValidationFailed(f"gold_staging.{table} : {got} lignes au lieu de {n} (écriture incomplète) : "
+                                       "publication annulée, la couche gold reste inchangée")
+        for table, cols in GOLD_TABLES.items():
+            c = ", ".join(cols)
+            conn.execute(f"DELETE FROM gold.{table}")
+            conn.execute(f"INSERT INTO gold.{table} ({c}) SELECT {c} FROM gold_staging.{table}")
+        k = ", ".join(KPI_COLUMNS)
+        conn.execute(f"INSERT INTO gold.kpi_historique ({k}) SELECT {k} FROM gold_staging.kpi_global")
+
+
+def _append_history_delta(spark, kpi: DataFrame, path: str) -> None:
+    """Historique Delta des KPI : ajout idempotent (une ligne par calcul, clé computed_at)."""
+    from delta.tables import DeltaTable
+    if not DeltaTable.isDeltaTable(spark, path):
+        kpi.write.format("delta").mode("append").option("mergeSchema", "true").save(path)
+        return
+    (DeltaTable.forPath(spark, path).alias("h")
+     .merge(kpi.alias("k"), "h.computed_at = k.computed_at")
+     .whenNotMatchedInsertAll().execute())
+
+
+def publish(spark, result: GoldResult) -> dict:
+    """Étape gold_publication : bascule atomique dans dwh.gold (PostgreSQL), puis copie Delta (MinIO)."""
+    from spark_jobs.common import BRONZE_PATH, GOLD_PATH, pg_connect, record_volumes
+    if getattr(result, "staged", None) is None:
+        raise RuntimeError("couche gold non écrite dans gold_staging : étape gold_staging manquante")
+    with pg_connect() as conn:
+        swap_gold(conn, result.staged)
+    # Delta après PostgreSQL : un échec ici ne touche pas ce que voient les RH (rejoué au cycle suivant)
+    for name, df in _frames(result).items():
+        df.write.format("delta").mode("overwrite").option("overwriteSchema", "true").save(f"{GOLD_PATH}/{name}")
+    _append_history_delta(spark, result.kpi, f"{GOLD_PATH}/kpi_historique")
+
+    n_gold = result.staged["avantage_salarie"]
     n_bronze = spark.read.format("delta").load(BRONZE_PATH).count()
     record_volumes([("bronze", "strava_activite", n_bronze), ("silver", "strava_activite", result.n_silver),
-                    ("gold", "avantage_salarie", n_gold), ("gold", "activite_mensuelle", result.mensuel.count()),
-                    ("gold", "trajet_mensuel", result.trajets.count())])
+                    ("gold", "avantage_salarie", n_gold), ("gold", "activite_mensuelle", result.staged["activite_mensuelle"]),
+                    ("gold", "trajet_mensuel", result.staged["trajet_mensuel"])])
     k = result.kpi.collect()[0].asDict()
     return {"params_version": result.version, "reference_date": result.reference_date.isoformat(),
             "cout_total": round(k["cout_total"], 2), "params": result.params, "rows_out": n_gold}

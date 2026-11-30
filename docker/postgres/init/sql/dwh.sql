@@ -41,11 +41,10 @@ CREATE TABLE monitoring.table_volume (
 CREATE INDEX ON monitoring.table_volume (measured_at DESC);
 
 -- ------------------------------------------------------------------- Gold
--- Tables (re)calculées intégralement par spark_jobs/gold_avantages.py
+-- Tables (re)calculées intégralement par spark_jobs/gold_avantages.py ; pseudonymisées :
+-- les salariés n'y sont identifiés que par id_salarie (ni nom ni prénom)
 CREATE TABLE gold.avantage_salarie (
     id_salarie           INTEGER PRIMARY KEY,
-    nom                  TEXT,
-    prenom               TEXT,
     business_unit        TEXT,
     type_contrat         TEXT,
     moyen_deplacement    TEXT,
@@ -69,8 +68,6 @@ CREATE TABLE gold.avantage_salarie (
 -- Règle des 50 % : jours ouvrés avec au moins un trajet sportif (Strava), par mois complet
 CREATE TABLE gold.trajet_mensuel (
     id_salarie         INTEGER,
-    nom                TEXT,
-    prenom             TEXT,
     business_unit      TEXT,
     moyen_deplacement  TEXT,
     mois               DATE,

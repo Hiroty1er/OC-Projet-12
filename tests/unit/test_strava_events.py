@@ -113,3 +113,42 @@ def test_check_topic():
     assert check_topic({TOPIC}, "-1") == []
     assert any("absent" in i for i in check_topic(set(), None))
     assert any("rétention" in i for i in check_topic({TOPIC}, "604800000"))
+
+
+def test_topic_must_be_written_to_disk_before_acknowledgement():
+    # le topic est le journal de référence des activités : un acquittement sans écriture disque
+    # (write.caching, actif par défaut en mode dev-container) perdrait des activités lors d'un crash
+    assert check_topic({TOPIC}, "-1", "false") == []
+    assert any("write.caching" in i for i in check_topic({TOPIC}, "-1", "true"))
+
+
+class FakeAdmin:
+    def __init__(self, exists):
+        self.exists, self.created, self.altered = exists, None, None
+
+    def list_topics(self, timeout=None):
+        class Meta:
+            topics = {TOPIC: object()} if self.exists else {}
+        return Meta()
+
+    def create_topics(self, topics):
+        self.created = topics[0]
+        return {}
+
+    def incremental_alter_configs(self, resources):
+        self.altered = resources[0]
+
+        class Done:
+            def result(self):
+                return None
+        return {resources[0]: Done()}
+
+
+def test_new_topic_is_created_durable_and_existing_topic_is_fixed():
+    from sportdata.strava.producer import DURABLE_CONFIG, ensure_topic
+    assert DURABLE_CONFIG == {"retention.ms": "-1", "write.caching": "false"}
+    admin = FakeAdmin(exists=False)
+    assert ensure_topic(admin) is True and admin.created.config == DURABLE_CONFIG
+    admin = FakeAdmin(exists=True)
+    assert ensure_topic(admin) is False
+    assert {e.name: e.value for e in admin.altered.incremental_configs} == DURABLE_CONFIG

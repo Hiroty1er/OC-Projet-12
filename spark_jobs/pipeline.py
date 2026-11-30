@@ -2,13 +2,17 @@
 
 1. Lance le job de streaming Redpanda -> bronze -> silver (processus séparé).
 2. Toutes les PIPELINE_POLL_SECONDS, calcule une signature des sources :
-   version des paramètres en vigueur, version Delta de silver et dernier
-   chargement RH réussi. Si elle change (paramètre modifié, activité
+   version des paramètres en vigueur, version Delta de silver et dernière
+   publication RH contrôlée (test_referentiels). Si elle change (paramètre modifié, activité
    ajoutée / corrigée / supprimée, fichier RH rechargé), ou si
    GOLD_INTERVAL_SECONDS est dépassé (fenêtre glissante de 12 mois), il lance
    un cycle « étape -> test » :
 
-       test_silver -> spark_gold_avantages -> test_gold_calcul -> gold_publication -> test_gold_publie
+       test_silver -> spark_gold_avantages -> test_gold_calcul -> gold_staging -> test_gold_staging
+                   -> gold_publication -> test_gold_publie
+
+   gold_staging écrit la couche gold dans dwh.gold_staging, invisible des RH ; test_gold_staging
+   la contrôle (Soda) ; gold_publication la bascule dans dwh.gold en UNE transaction.
 
    Le cycle s'arrête au premier échec : une couche gold non conforme n'est
    jamais publiée (write-audit-publish). Chaque étape, son état et ses logs
@@ -84,6 +88,8 @@ class GoldOps:
     test_silver: Callable
     compute: Callable
     test_compute: Callable
+    stage: Callable
+    test_staged: Callable
     publish: Callable
     test_published: Callable
 
@@ -93,6 +99,8 @@ def build_gold_steps(ops: GoldOps) -> List[Step]:
         Step("test_silver", ops.test_silver),
         Step("spark_gold_avantages", ops.compute),
         Step("test_gold_calcul", ops.test_compute),
+        Step("gold_staging", ops.stage),
+        Step("test_gold_staging", ops.test_staged),
         Step("gold_publication", ops.publish),
         Step("test_gold_publie", ops.test_published),
     ]
@@ -108,8 +116,10 @@ class GoldCycle:
 
     def ops(self) -> GoldOps:
         from sportdata.quality.runner import quality_step
+        soda_staging = quality_step("test_gold_staging", "gold_staging", saver=save_dq_rows)
         soda_gold = quality_step("test_gold_publie", "gold", saver=save_dq_rows)
-        return GoldOps(self.test_silver, self.compute, self.test_compute, self.publish, soda_gold.fn)
+        return GoldOps(self.test_silver, self.compute, self.test_compute, self.stage, soda_staging.fn,
+                       self.publish, soda_gold.fn)
 
     def test_silver(self, ctx) -> None:
         """Réconciliation silver / bronze, puis contrôles Soda (quality/checks/sport.yml) sur silver."""
@@ -149,6 +159,12 @@ class GoldCycle:
         ctx.rows_in = r.avantages.count()
         assert_no_issues(issues, "couche gold (avant publication)")
 
+    def stage(self, ctx) -> None:
+        from spark_jobs.gold_avantages import stage
+        counts = stage(self.result)
+        ctx.rows_out = counts["avantage_salarie"]
+        ctx.details = {"lignes": counts}
+
     def publish(self, ctx) -> None:
         from spark_jobs.gold_avantages import publish
         details = publish(self.spark, self.result)
@@ -165,6 +181,11 @@ def save_dq_rows(rows: List[dict]) -> None:
 
 
 # ------------------------------------------------------------------- signature réelle
+# version RH = dernière publication de référentiels CONTRÔLÉE (et non le simple chargement des
+# fichiers : des données refusées par test_rh ne déclenchent pas de recalcul)
+RH_VERSION_SQL = ("SELECT coalesce(max(id_run), 0) FROM monitoring.pipeline_run "
+                  "WHERE job_name = 'test_referentiels' AND status = 'success'")
+
 def current_signature(spark) -> Optional[Signature]:
     """Signature des sources ; None tant que la couche silver n'existe pas encore."""
     from delta.tables import DeltaTable
@@ -176,8 +197,7 @@ def current_signature(spark) -> Optional[Signature]:
     with pg_connect("sport_source") as conn:
         params = dict(conn.execute("SELECT cle, valeur FROM param.parametre_courant").fetchall())
     with pg_connect("dwh") as conn:
-        rh = conn.execute("SELECT coalesce(max(id_run), 0) FROM monitoring.pipeline_run "
-                          "WHERE job_name = 'rh_loader' AND status = 'success'").fetchone()[0]
+        rh = conn.execute(RH_VERSION_SQL).fetchone()[0]
     return Signature(params_version(params), int(silver_version), int(rh))
 
 

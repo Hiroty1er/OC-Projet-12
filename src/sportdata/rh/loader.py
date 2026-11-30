@@ -15,8 +15,9 @@ pour prendre en compte les modifications des fichiers Excel faites par le servic
    sportifs (BAN + OSRM ; résultat historisé dans rh.validation_trajet, recalculé
    seulement si l'adresse ou le fournisseur change, nouvelle ligne seulement si
    le résultat change) ;
-4. publication des référentiels « entreprise » et « sportif » en Parquet sur
-   MinIO (sans données personnelles superflues : ni adresse, ni date de naissance).
+4. étape distincte publication_referentiels, APRÈS test_rh : référentiels « entreprise »
+   et « sportif » en Parquet sur MinIO (sans adresse ni date de naissance), limités aux
+   salariés présents dans le dernier fichier RH.
 
 Usage : python -m sportdata.rh.loader
 """
@@ -193,7 +194,7 @@ def validate_trajets(conn, df: pd.DataFrame, params, provider, provider_name: st
     """Calcule (ou réutilise) la distance des salariés déclarant un trajet sportif ; n'ajoute une ligne
     à rh.validation_trajet que si le résultat change."""
     stats = {"calcules": 0, "reutilises": 0, "inchanges": 0, "anomalie": 0, "conforme": 0, "erreur": 0,
-             "non_concerne": 0}
+             "non_concerne": 0, "conserves": 0, "repli": 0}
     last = {r[0]: r[1:] for r in conn.execute(
         "SELECT DISTINCT ON (id_salarie) id_salarie, provider, distance_km, adresse_source, seuil_km, statut "
         "FROM rh.validation_trajet ORDER BY id_salarie, date_calcul DESC, id_validation DESC").fetchall()}
@@ -222,8 +223,26 @@ def validate_trajets(conn, df: pd.DataFrame, params, provider, provider_name: st
                     (emp, address, res.adresse_geocodee, res.score_geocodage, round(res.distance_km, 3), res.duree_s,
                      res.provider, seuil, statut))
                 stats["calcules"] += 1
+                if res.provider != provider_name:
+                    # repli (ex. : distance à vol d'oiseau, plus courte) : tracé, recalculé la nuit suivante
+                    stats["repli"] += 1
+                    log.warning("salarié %s : distance obtenue par repli sur %s (%s indisponible)",
+                                emp, res.provider, provider_name)
                 time.sleep(0.3)   # usage raisonnable du serveur OSRM public
             except RoutingError as exc:
+                if prev is not None and prev[1] is not None and prev[2] == address:
+                    # panne passagère : la dernière distance valide pour la même adresse est conservée
+                    # (sinon le statut « erreur » ferait perdre la prime jusqu'à la nuit suivante)
+                    statut = evaluate_trajet(moyen, prev[1], params)
+                    stats["conserves"] += 1
+                    log.warning("salarié %s : distance non recalculable (%s), dernière distance conservée "
+                                "(%.1f km, %s)", emp, exc, prev[1], prev[0])
+                    if prev[3] != seuil or prev[4] != statut:
+                        conn.execute("INSERT INTO rh.validation_trajet (id_salarie, adresse_source, distance_km, "
+                                     "provider, seuil_km, statut) VALUES (%s, %s, %s, %s, %s, %s)",
+                                     (emp, address, prev[1], prev[0], seuil, statut))
+                    stats[statut] += 1
+                    continue
                 log.error("salarié %s : distance non calculable (%s)", emp, exc)
                 statut = "erreur"
                 same_error = prev is not None and prev[4] == "erreur" and prev[2] == address \
@@ -235,19 +254,26 @@ def validate_trajets(conn, df: pd.DataFrame, params, provider, provider_name: st
     return stats
 
 
+# Salariés publiés pour Spark, pseudonymisés (identifiés par leur seul ID : ni nom ni prénom en aval de la
+# base source) ; seuls ceux présents dans le dernier fichier RH (un salarié parti
+# reste en base et dans l'historique, mais ne perçoit plus d'avantage dans la couche gold)
+REFERENTIEL_SALARIES_SQL = """
+    SELECT s.id_salarie, bu.libelle AS business_unit, c.libelle AS type_contrat,
+           m.libelle AS moyen_deplacement, m.est_sportif, m.categorie_distance,
+           sp.libelle AS sport_declare, s.salaire_brut, v.distance_km
+    FROM rh.salarie s
+    JOIN ref.business_unit bu USING (id_bu) JOIN ref.type_contrat c USING (id_contrat)
+    JOIN ref.moyen_deplacement m USING (id_moyen)
+    LEFT JOIN ref.sport sp ON sp.id_sport = s.id_sport_declare
+    LEFT JOIN LATERAL (SELECT distance_km FROM rh.validation_trajet vt WHERE vt.id_salarie = s.id_salarie
+                       ORDER BY date_calcul DESC, id_validation DESC LIMIT 1) v ON true
+    WHERE s.present_dans_fichier
+    ORDER BY s.id_salarie"""
+
+
 def build_referentiels(conn) -> tuple[pd.DataFrame, pd.DataFrame]:
-    salaries = pd.DataFrame(conn.execute(
-        """SELECT s.id_salarie, s.nom, s.prenom, bu.libelle AS business_unit, c.libelle AS type_contrat,
-                  m.libelle AS moyen_deplacement, m.est_sportif, m.categorie_distance,
-                  sp.libelle AS sport_declare, s.salaire_brut, v.distance_km
-           FROM rh.salarie s
-           JOIN ref.business_unit bu USING (id_bu) JOIN ref.type_contrat c USING (id_contrat)
-           JOIN ref.moyen_deplacement m USING (id_moyen)
-           LEFT JOIN ref.sport sp ON sp.id_sport = s.id_sport_declare
-           LEFT JOIN LATERAL (SELECT distance_km FROM rh.validation_trajet vt WHERE vt.id_salarie = s.id_salarie
-                              ORDER BY date_calcul DESC LIMIT 1) v ON true
-           ORDER BY s.id_salarie""").fetchall(),
-        columns=["id_salarie", "nom", "prenom", "business_unit", "type_contrat", "moyen_deplacement",
+    salaries = pd.DataFrame(conn.execute(REFERENTIEL_SALARIES_SQL).fetchall(),
+        columns=["id_salarie", "business_unit", "type_contrat", "moyen_deplacement",
                  "est_sportif", "categorie_distance", "sport_declare", "salaire_brut", "distance_km"])
     salaries = salaries.astype({"id_salarie": "int32", "salaire_brut": "int32", "distance_km": "float64"})
     sports = pd.DataFrame(conn.execute("SELECT id_sport, libelle, avec_distance FROM ref.sport ORDER BY 1").fetchall(),
@@ -275,7 +301,6 @@ def load(ctx) -> dict:
 
 
 def _load(ctx, conn, df: pd.DataFrame, ids_sport: set, provider_name: str) -> dict:
-    from sportdata.storage import ensure_buckets, put_parquet
     issues = {int(r["id_salarie"]): address_quality_issues(r["adresse_domicile"]) for r in df.to_dict("records")}
     issues = {k: v for k, v in issues.items() if v}
     upsert_referentials(conn, df)
@@ -285,17 +310,30 @@ def _load(ctx, conn, df: pd.DataFrame, ids_sport: set, provider_name: str) -> di
     provider = get_provider(provider_name, os.environ.get("GOOGLE_MAPS_API_KEY"))
     stats = validate_trajets(conn, df, params, provider, provider_name)
     conn.commit()
-    salaries, sports = build_referentiels(conn)
-    ensure_buckets()
-    put_parquet(salaries, "referentiels", "entreprise/salaries.parquet")
-    put_parquet(sports, "referentiels", "sportif/sports.parquet")
-    put_parquet(salaries[["id_salarie", "sport_declare"]].dropna(), "referentiels", "sportif/pratiques_declarees.parquet")
-    ctx.rows_in, ctx.rows_out = len(df), len(salaries)
+    ctx.rows_in, ctx.rows_out = len(df), len(df)
     ctx.details = {"synchronisation": sync, "trajets": stats, "adresses_a_verifier": len(issues),
                    "provider": provider_name}
     log.info("RH synchronisés : %s lignes lues ; %s ; trajets %s ; %s adresses à vérifier",
              len(df), sync, stats, len(issues))
     return stats
+
+
+def publish_referentiels(ctx) -> None:
+    """Étape publication_referentiels (après test_rh) : référentiels « entreprise » et « sportif »
+    en Parquet sur MinIO, lus par Spark. Des données RH refusées par test_rh ne sont donc jamais publiées."""
+    from sportdata.db import connect
+    from sportdata.storage import ensure_buckets, put_parquet
+    with connect("sport_source") as conn:
+        salaries, sports = build_referentiels(conn)
+        absents = conn.execute("SELECT count(*) FROM rh.salarie WHERE NOT present_dans_fichier").fetchone()[0]
+    ensure_buckets()
+    put_parquet(salaries, "referentiels", "entreprise/salaries.parquet")
+    put_parquet(sports, "referentiels", "sportif/sports.parquet")
+    put_parquet(salaries[["id_salarie", "sport_declare"]].dropna(), "referentiels", "sportif/pratiques_declarees.parquet")
+    ctx.rows_out = len(salaries)
+    ctx.details = {"salaries_publies": len(salaries), "absents_exclus": absents, "sports": len(sports)}
+    if absents:
+        log.warning("%s salarié(s) absent(s) du fichier RH exclu(s) du référentiel (aucun avantage calculé)", absents)
 
 
 def run() -> dict:

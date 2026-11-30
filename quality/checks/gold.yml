@@ -7,6 +7,10 @@ checks for kpi_global:
       fail condition: cout_prime < 0 OR cout_bien_etre < 0 OR cout_total < 0
 
 checks for avantage_salarie:
+  - schema:
+      name: Aucune donnée nominative (pseudonymisation par ID salarié)
+      fail:
+        when forbidden column present: [nom, prenom]
   - row_count > 0:
       name: Avantages calculés
   - duplicate_count(id_salarie) = 0:
@@ -17,3 +21,9 @@ checks for avantage_salarie:
   - failed rows:
       name: Jours bien-être cohérents
       fail condition: jours_bien_etre < 0 OR (NOT eligible_bien_etre AND jours_bien_etre > 0)
+
+checks for trajet_mensuel:
+  - schema:
+      name: Aucune donnée nominative (pseudonymisation par ID salarié)
+      fail:
+        when forbidden column present: [nom, prenom]

@@ -3,6 +3,9 @@
 # Données RH sensibles : jamais versionnées (à copier dans data/raw, cf. README)
 data/raw/*
 !data/raw/.gitkeep
+# Sauvegardes PostgreSQL (données RH sensibles)
+backups/*
+!backups/.gitkeep
 # Python
 __pycache__/
 *.pyc

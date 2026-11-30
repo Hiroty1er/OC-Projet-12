@@ -26,14 +26,15 @@ REF = date(2026, 11, 4)
 
 @pytest.fixture
 def salaries(spark):
-    cols = ("id_salarie int, nom string, prenom string, business_unit string, type_contrat string, "
+    # comme le référentiel publié : pseudonymisé (ni nom ni prénom)
+    cols = ("id_salarie int, business_unit string, type_contrat string, "
             "moyen_deplacement string, est_sportif boolean, categorie_distance string, sport_declare string, "
             "salaire_brut int, distance_km double")
     return spark.createDataFrame([
-        (1, "A", "a", "R&D", "CDI", "Marche/running", True, "marche", "Course à pied", 43600, 3.0),
-        (2, "B", "b", "R&D", "CDI", "Marche/running", True, "marche", None, 30000, 40.0),   # anomalie
-        (3, "C", "c", "Ventes", "CDD", "Vélo/Trottinette/Autres", True, "velo", "Tennis", 50000, 20.0),
-        (4, "D", "d", "Ventes", "CDI", "Transports en commun", False, None, None, 60000, 12.0),
+        (1, "R&D", "CDI", "Marche/running", True, "marche", "Course à pied", 43600, 3.0),
+        (2, "R&D", "CDI", "Marche/running", True, "marche", None, 30000, 40.0),   # anomalie
+        (3, "Ventes", "CDD", "Vélo/Trottinette/Autres", True, "velo", "Tennis", 50000, 20.0),
+        (4, "Ventes", "CDI", "Transports en commun", False, None, None, 60000, 12.0),
     ], cols)
 
 

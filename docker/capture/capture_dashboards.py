@@ -17,6 +17,8 @@ RP = os.environ.get("CONSOLE_URL", "http://redpanda-console:8080")
 # nom du tableau de bord créé par sportdata.bi.metabase_provision (vérifié par les tests unitaires)
 METABASE_DASHBOARD = "Avantages sportifs – impact financier et pratique sportive"
 HTTP_TIMEOUT = 30
+# le conteneur tourne en UTC : sans fuseau explicite, Grafana (fuseau « browser ») décale les heures
+BROWSER_CONTEXT = {"locale": "fr-FR", "timezone_id": "Europe/Paris"}
 
 
 def select_dashboard(dashboards):
@@ -42,7 +44,7 @@ def metabase(browser):
     resp = requests.get(f"{MB}/api/dashboard", headers={"X-Metabase-Session": s}, timeout=HTTP_TIMEOUT)
     resp.raise_for_status()
     dash = select_dashboard(resp.json())
-    ctx = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1.5, locale="fr-FR")
+    ctx = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1.5, **BROWSER_CONTEXT)
     ctx.add_cookies([{"name": "metabase.SESSION", "value": s, "domain": urlparse(MB).hostname, "path": "/"}])
     page = ctx.new_page()
     page.goto(f"{MB}/dashboard/{dash['id']}", wait_until="networkidle")
@@ -76,7 +78,7 @@ def _grafana_dashboard(page, uid, query=""):
 
 def grafana(browser):
     """Monitoring, diagnostic du dernier échec (s'il y en a) et liste des alertes."""
-    ctx = browser.new_context(viewport={"width": 1600, "height": 1900}, device_scale_factor=1.5, locale="fr-FR")
+    ctx = browser.new_context(viewport={"width": 1600, "height": 1900}, device_scale_factor=1.5, **BROWSER_CONTEXT)
     resp = ctx.request.post(f"{GF}/login", data={"user": os.environ["GRAFANA_ADMIN_USER"],
                                                  "password": os.environ["GRAFANA_ADMIN_PASSWORD"]})
     assert resp.ok, resp.status
@@ -99,7 +101,7 @@ def grafana(browser):
 
 
 def console(browser):
-    ctx = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1.5, locale="fr-FR")
+    ctx = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1.5, **BROWSER_CONTEXT)
     page = ctx.new_page()
     page.goto(f"{RP}/topics/strava.activites", wait_until="networkidle")
     page.wait_for_timeout(5000)

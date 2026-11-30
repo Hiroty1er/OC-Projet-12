@@ -69,3 +69,11 @@ def test_redpanda_capture_shows_strava_topic(capture):
     import inspect as _inspect
     src = _inspect.getsource(capture.console)
     assert "strava.activites" in src and "sport.sport.activite" not in src
+
+
+def test_browser_contexts_use_french_locale_and_paris_timezone(capture):
+    # navigateur du conteneur en UTC : Grafana (fuseau « browser ») affichait 22:53 pour 23:53
+    assert capture.BROWSER_CONTEXT == {"locale": "fr-FR", "timezone_id": "Europe/Paris"}
+    for fn in (capture.metabase, capture.grafana, capture.console):
+        src = inspect.getsource(fn)
+        assert "**BROWSER_CONTEXT" in src and 'locale="fr-FR"' not in src, fn.__name__

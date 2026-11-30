@@ -134,3 +134,17 @@ def test_sodacl_files_skip_freshness_in_simulation():
     assert sodacl_files("sport", {"STRAVA_CLIENT_ID": "42"}) == [CHECKS_DIR / "sport.yml",
                                                                    CHECKS_DIR / "sport_fraicheur.yml"]
     assert sodacl_files("rh", {"STRAVA_CLIENT_ID": "42"}) == [CHECKS_DIR / "rh.yml"]
+
+
+def test_gold_rules_also_check_the_staging_schema_before_publication():
+    from sportdata.quality.runner import DATASETS, sodacl_files
+    assert DATASETS["gold_staging"] == ("dwh", "gold_staging")
+    assert sodacl_files("gold_staging", {}) == [CHECKS_DIR / "gold.yml"]
+
+
+def test_gold_rules_forbid_name_columns():
+    doc = yaml.safe_load((CHECKS_DIR / "gold.yml").read_text(encoding="utf-8"))
+    for table in ("avantage_salarie", "trajet_mensuel"):
+        schema_checks = [c["schema"] for c in doc[f"checks for {table}"] if isinstance(c, dict) and "schema" in c]
+        assert schema_checks, table
+        assert set(schema_checks[0]["fail"]["when forbidden column present"]) == {"nom", "prenom"}
